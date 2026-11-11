@@ -41609,13 +41609,14 @@ body {
                  糊了细节也看不出，帧数降到 15
            ⚠️同一块画布在主页（body 下 fixed）和对话弹层之间搬家，不建两个引擎
            ================================================================ */
-        var TB_WHALES_SRC = '/whales/whales.js?v=5';
+        var TB_WHALES_SRC = '/whales/whales.js?v=6';
         var _tbWh = { cv: null, eng: null, wk: null, loading: false, key: '', spot: '', run: '' };
         // ⚠️同日她：「我上下滑动鲸鱼会停住」→ 能用 OffscreenCanvas 的就把动画搬进 worker（同一个 whales.js，
         //   在 worker 里自己跑循环、画到交过去的画布上），页面滑动再忙也不卡它；老浏览器照旧在页面里跑
         var TB_WH_WORKER = !!(window.Worker && window.HTMLCanvasElement && HTMLCanvasElement.prototype.transferControlToOffscreen) && !/[?&]whpage\b/.test(location.search) && !/Windows/.test(navigator.userAgent);   // 11-11 岚：她 Windows 电脑上的 Edge 一用 worker＋OffscreenCanvas 画就整页崩（STATUS_BREAKPOINT，InPrivate 里一样；?whpage 改页面里画就好）→ Windows 一律在页面里画，手机照旧走 worker（滑动不卡）
-        var TB_WH_SPEC = { whales: [{ kind: 'whale', size: 1.1 }, { kind: 'whale', size: 0.95 }, { kind: 'whale', size: 0.85 }], speed: 0.5, fish: Math.round(Math.min(120, Math.max(50, innerWidth * innerHeight / 4400))) /* 11-11 岚：她「把小鱼加上吧」——原版按屏幕面积放 85～340 条，手机怕烫收到 50～120 */, wake: 0.8, fishShape: true /* 11-11 她：鲸鱼留字拼、小鱼画成鱼影 */, glyph: /[?&]whsmooth/.test(location.search) ? 'smooth' : 'hanzi' /* 11-11 岚：真鲸鱼样子，先用网址开关给她比 */, swing: 0.8, agility: 0.7, tail: 0.8,
+        var TB_WH_SPEC = { whales: [{ kind: 'whale', size: 1.1 }, { kind: 'whale', size: 0.95 }, { kind: 'whale', size: 0.85 }], speed: 0.5, fish: Math.round(Math.min(120, Math.max(50, innerWidth * innerHeight / 4400))) /* 11-11 岚：她「把小鱼加上吧」——原版按屏幕面积放 85～340 条，手机怕烫收到 50～120 */, wake: 0.8, fishShape: true /* 11-11 她：鲸鱼留字拼、小鱼画成鱼影 */, glyph: 'hanzi', swing: 0.8, agility: 0.7, tail: 0.8,
             font: '"Whales Hanzi","Noto Serif SC","Source Han Serif SC",serif' };
+        function P0look() { return TB_WH_SPEC.glyph + 1; }   // 刚建好时的画法和格子（之后按页面换）
         function _tbWhSize() {
             var r = _tbWh.cv.getBoundingClientRect();
             return { w: r.width, h: r.height, dpr: Math.min(window.devicePixelRatio || 1, 2) };
@@ -41669,8 +41670,9 @@ body {
             var bc = document.body.classList, masked = spot === 'chat' && (bc.contains('chat-mask-on') || bc.contains('nightmask-soft') || bc.contains('nightmask-stone'));
             // 11-11 岚：她「首页可以清楚看到上面的字体变换……希望能够保持那样（隔着一层在游）……模糊产生美」→ 首页也糊一层、降到 15 帧（跟遮罩下的对话页一样）
             _tbWh.slow = masked || spot === 'home';
-            // 11-11 岚：她「字拼的数量多一点……那种马赛克的感觉会少一点」→ 格子缩到 0.75（一格 10px → 7px）；先是首页，她看了说「聊天和阅读也同步这种」
-            var grid = 0.75;
+            // 11-11 岚：她「字拼的数量多一点……那种马赛克的感觉会少一点」→ 字拼格子缩到 0.75（一格 10px → 7px）；
+            //   她又说「聊天和阅读那边可以用那个圆润的……因为它那个模糊打得比较重」→ 首页字拼、聊天阅读画圆润的鲸鱼
+            var look = spot === 'home' ? 'hanzi' : 'smooth', lookKey = look + 0.75;
             cv.style.filter = spot === 'home' ? 'blur(4px) saturate(1.25)' : masked && modal && getComputedStyle(modal).backdropFilter === 'none' ? 'blur(5px) saturate(1.3)' : '';
             cv.style.position = spot === 'chat' ? 'absolute' : 'fixed';
             cv.style.display = '';
@@ -41683,7 +41685,7 @@ body {
                     try {
                         var off = cv.transferControlToOffscreen(), wk = new Worker(TB_WHALES_SRC);
                         wk.postMessage(Object.assign({ t: 'init', canvas: off, w: sz.w, h: sz.h, dpr: sz.dpr, dark: dark, color: color }, TB_WH_SPEC), [off]);
-                        _tbWh.grid = 1;
+                        _tbWh.look = P0look();
                         _tbWh.wk = wk; _tbWh.key = dark + color;
                         new ResizeObserver(function () { var z = _tbWhSize(); if (z.w >= 1) wk.postMessage({ t: 'size', w: z.w, h: z.h, dpr: z.dpr }); }).observe(cv);
                         // 点一下屏幕漾一圈（原版在引擎里听，搬进 worker 后由这边转过去）
@@ -41696,7 +41698,7 @@ body {
                     _tbWh.wk.postMessage({ t: 'theme', dark: dark, color: color });
                     _tbWh.key = dark + color;
                 }
-                if (_tbWh.grid !== grid) { _tbWh.wk.postMessage({ t: 'grid', scale: grid }); _tbWh.grid = grid; }
+                if (_tbWh.look !== lookKey) { _tbWh.wk.postMessage({ t: 'look', glyph: look, scale: 0.75 }); _tbWh.look = lookKey; }
                 _tbWhRun(!document.hidden);
                 return;
             }
@@ -41704,7 +41706,7 @@ body {
                 var E = window.__tbWhales.OceanEngine, P = TB_WH_SPEC;
                 _tbWh.eng = new E(cv, P.whales, P.speed, dark, 1, 0, P.fish, P.wake, color, P.glyph, false, 'primary', P.swing, P.agility, P.tail);
                 _tbWh.eng.renderer.fishShape = P.fishShape;
-                _tbWh.grid = 1;
+                _tbWh.look = P0look();
                 // 限帧：原版每帧都画（手机 60～120 帧），这里最多 24 帧；世界照固定步长算，慢了也不会乱
                 var eng = _tbWh.eng, run = eng.frame, last = 0;
                 eng.frame = function (now) {
@@ -41717,7 +41719,7 @@ body {
                 _tbWh.eng.setAppearance(0.5, dark, 0, 0.8, color, false, 'primary', 0.8, 0.7, 0.8);
                 _tbWh.key = dark + color;
             }
-            if (_tbWh.grid !== grid) { var en = _tbWh.eng, rr = en.renderer; if (rr.setGrid && rr.setGrid(grid)) en.world.resize(rr.width, rr.height, rr.cellWidth, rr.cellHeight); _tbWh.grid = grid; }
+            if (_tbWh.look !== lookKey) { _tbWh.eng.setLook(look, 0.75, dark, color, TB_WH_SPEC.wake, TB_WH_SPEC.swing, TB_WH_SPEC.fishShape); _tbWh.look = lookKey; }
         }
         function _tbWhRun(on) {
             if (!_tbWh.wk) return;
