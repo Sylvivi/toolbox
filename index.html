@@ -41622,20 +41622,27 @@ body {
         }
         function tbWhalesOn() { try { return localStorage.getItem('toolbox_whales') !== '0'; } catch (e) { return true; } }
         function tbWhalesToggle() {
-            try { localStorage.setItem('toolbox_whales', tbWhalesOn() ? '0' : '1'); } catch (e) {}
+            // 11-11 她：「有底纹的时候鲸鱼看不到，所点鲸鱼的时候应该自动关闭底纹」→ 开着底图时点鲸鱼＝关底图、开鲸鱼
+            if (document.body.classList.contains('rdbg-on')) {
+                try { localStorage.setItem('toolbox_whales', '1'); } catch (e) {}
+                readingPickBg('off');
+                try { readingRenderBgPanel(); } catch (e) {}
+            } else {
+                try { localStorage.setItem('toolbox_whales', tbWhalesOn() ? '0' : '1'); } catch (e) {}
+            }
             tbWhalesSync();
         }
         function _tbWhColor(dark) {
-            if (dark) return '#86a6e0';
+            if (dark) return '#4d6bfe';
             var c = document.body.classList;
             if (c.contains('theme-rose')) return '#c98399';
             if (c.contains('theme-purplepink')) return '#9a86c8';
             if (c.contains('theme-tealblue')) return '#4f8894';
-            return '#4a74b5';
+            return '#4d6bfe';
         }
         function tbWhalesSync() {
             var chip = document.getElementById('chipWhales');
-            if (chip) chip.classList.toggle('active', tbWhalesOn());
+            if (chip) chip.classList.toggle('active', tbWhalesOn() && !document.body.classList.contains('rdbg-on'));   // 开着底图时鲸鱼游不出来，按钮也别亮
             var ov = document.getElementById('chatModalOverlay'), chatOpen = ov && ov.classList.contains('show');
             // 同日她又说「我可以接受阅读界面有这个小鲸鱼」→ 阅读（共读/阅读器）也放，不再单独藏
             var spot = !tbWhalesOn() || document.body.classList.contains('rdbg-on') ? '' : chatOpen ? 'chat' : 'home';
@@ -41668,7 +41675,7 @@ body {
             cv.style.position = spot === 'chat' ? 'absolute' : 'fixed';
             cv.style.display = '';
             var dark = document.body.classList.contains('dark'), color = _tbWhColor(dark);
-            cv.style.opacity = masked ? '1' : dark ? '0.6' : '0.55';   // 遮罩那层自己会压淡，底下得给足
+            cv.style.opacity = masked ? '1' : dark ? '0.85' : '0.8';   // 遮罩那层自己会压淡，底下得给足
             if (TB_WH_WORKER) {
                 if (!_tbWh.wk) {
                     var sz = _tbWhSize();
