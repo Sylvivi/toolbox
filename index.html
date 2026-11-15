@@ -4576,13 +4576,21 @@ body {
         .tw-card .chat-draw { margin:6px 0; }
         .tw-card .chat-gen-img { max-width:100%; width:240px; }
         .tw-cloud { font-size:11px;color:var(--text-muted);cursor:pointer; }
-        #tw-wall { position:fixed;inset:0;z-index:100050;background:var(--bg,#fff);color:var(--text);display:flex;flex-direction:column; }
-        #tw-wall .tww-body { flex:1;overflow:auto;padding:0 12px 16px; }
-        #tw-wall .tww-day { position:sticky;top:0;padding:12px 0 6px;background:var(--bg,#fff);font-size:13px; }
-        #tw-wall .tww-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px; }
-        #tw-wall .tww-tile { cursor:pointer;min-width:0; }
-        #tw-wall img { width:100%;aspect-ratio:1;object-fit:cover;border-radius:5px;background:var(--accent-light); }
-        #tw-wall .tww-word { font-size:11px;overflow-wrap:anywhere;padding:2px 0 8px; }
+        #tw-wall-bg { position:fixed;inset:0;z-index:100049;background:transparent; }
+        #tw-wall { position:fixed;bottom:14px;left:12px;right:18px;max-width:560px;margin:auto;max-height:70vh;max-height:70dvh;z-index:100050;background:#fff;background:color-mix(in srgb,var(--accent,#9bb6cb) 5%,#fff);color:var(--text);display:flex;flex-direction:column;border:2.5px solid var(--text);box-shadow:6px 6px 0 var(--text); }
+        .dark #tw-wall { background:#1e2b25; }
+        #tw-wall .tww-body { flex:0 1 auto;min-height:90px;max-height:calc(70vh - 130px);max-height:calc(70dvh - 130px);overflow:auto;padding:0 12px 10px; }
+        #tw-wall [data-refresh] { border:2px solid var(--text)!important;padding:4px 8px;box-shadow:2px 2px 0 var(--text); }
+        #tw-wall [data-close] { border-top:2.5px solid var(--text)!important;padding:9px!important;font-size:12px!important; }
+        #tw-wall .tww-days { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 0;padding:22px 0;max-width:560px;margin:auto; }
+        #tw-wall .tww-cell { display:flex;flex-direction:column;align-items:center;min-width:0; }
+        #tw-wall .tww-stack { position:relative;width:118px;height:158px;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;cursor:pointer; }
+        #tw-wall .tww-stack > .chat-draw { position:absolute;inset:0;width:100%;margin:0;border:2px solid var(--text);box-sizing:border-box;border-radius:3px;overflow:hidden;background:var(--accent-light);box-shadow:3px 3px 0 var(--text);transition:transform .32s cubic-bezier(.2,.7,.3,1),opacity .3s; }
+        #tw-wall .tww-stack img { width:100%;height:100%;max-width:none;object-fit:cover;display:block;pointer-events:none; }
+        #tw-wall .tww-cap { margin-top:13px;text-align:center;font-size:13px;font-weight:600;line-height:1.6; }
+        #tw-wall .tww-cap small { display:block;color:var(--text-muted);font-size:11px;font-weight:400; }
+        #tw-wall .tww-word { display:block;color:var(--text-muted);font-size:11px;font-weight:400;max-width:130px;overflow-wrap:anywhere; }
+        @media(max-width:380px) { #tw-wall .tww-stack { width:106px;height:142px; } }
         .translate-merged p[data-p].tp-sel {
             background: var(--accent-light);
             box-shadow: inset 3px 0 0 var(--accent);
@@ -40127,27 +40135,40 @@ body {
             finally { delete _drawBusy[id]; }
         }
         async function translateWordWall() {
-            var existing = document.getElementById('tw-wall'); if (existing) { existing.remove(); return; }
+            var existing = document.getElementById('tw-wall'); if (existing) { existing._close(); return; }
+            var backdrop=document.createElement('div');backdrop.id='tw-wall-bg';document.body.appendChild(backdrop);
             var wall = document.createElement('div'); wall.id = 'tw-wall';
-            wall.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px"><b>单词图片墙</b><button data-refresh>刷新</button></div><div class="tww-body">正在找图片…</div><button data-close style="padding:14px">返回</button>';
+            wall.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:end;padding:22px 18px 6px"><b style="font-size:26px;letter-spacing:-1px">图片墙</b><button data-refresh style="border:0;background:transparent;color:inherit;font:inherit;font-size:12px">刷新</button></div><div data-count style="padding:0 18px 8px;font-size:12px;color:var(--text-muted)"></div><div class="tww-body">正在找图片…</div><button data-close style="padding:14px;border:0;background:transparent;color:inherit;font:inherit">返回</button>';
             document.body.appendChild(wall);
-            var observer;
-            wall.querySelector('[data-close]').onclick = function() { if(observer) observer.disconnect(); wall.remove(); };
+            var observer, at = {};
+            function close() { if(observer) observer.disconnect(); wall.remove();backdrop.remove();document.removeEventListener('keydown',onKey); }
+            function onKey(e) { if(e.key==='Escape'&&!document.querySelector('.gen-lightbox-mask'))close(); }
+            wall._close=close;backdrop.onclick=close;wall.querySelector('[data-close]').onclick=close;document.addEventListener('keydown',onKey);
             async function paint() {
                 var body = wall.querySelector('.tww-body');
                 try {
                     var data = await translateWordApi(''); if(!wall.isConnected) return;
                     body.replaceChildren(); if(observer) observer.disconnect();
-                    observer = new IntersectionObserver(function(entries) { entries.forEach(async function(entry) { if(!entry.isIntersecting) return; observer.unobserve(entry.target); try { entry.target.src = await translateWordImage(entry.target.dataset.id, true); } catch(e) { entry.target.alt='点开重试'; } }); }, {root:body,rootMargin:'150px'});
-                    var day = '', grid;
+                    var groups = new Map();
                     data.items.forEach(function(item) {
-                        var date = new Date(item.created * 1000).toLocaleDateString('zh-CN');
-                        if(date !== day) { day=date; var heading=document.createElement('div'); heading.className='tww-day'; heading.textContent=date; body.appendChild(heading); grid=document.createElement('div'); grid.className='tww-grid'; body.appendChild(grid); }
-                        var tile=document.createElement('div'); tile.className='tww-tile';
-                        var img=document.createElement('img'); img.dataset.id=item.id; img.alt=item.word;
-                        var name=document.createElement('div'); name.className='tww-word'; name.textContent=item.word + (item.cloud ? '' : ' · 待存网盘');
-                        tile.append(img,name); grid.appendChild(tile); observer.observe(img);
-                        tile.onclick=async function() { try { var url=await translateWordImage(item.id,false); if(!wall.isConnected)return; genImgLightbox(url); var mask=document.querySelector('.gen-lightbox-mask'); if(mask) mask.style.zIndex='100060'; } catch(e) { showToast(e.message); } };
+                        var date = new Date(item.created * 1000).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'});
+                        if(!groups.has(date)) groups.set(date,[]); groups.get(date).push(item);
+                    });
+                    wall.querySelector('[data-count]').textContent = data.items.length + ' 张 · ' + groups.size + ' 天 · 左右拨动，点开放大';
+                    var days=document.createElement('div');days.className='tww-days';body.appendChild(days);
+                    observer = new IntersectionObserver(function(entries) { entries.forEach(function(entry) { if(entry.isIntersecting) { observer.unobserve(entry.target); entry.target._load(); } }); },{root:body,rootMargin:'150px'});
+                    groups.forEach(function(items,date) {
+                        var cell=document.createElement('div');cell.className='tww-cell';
+                        var stack=document.createElement('div');stack.className='tww-stack';stack.dataset.day=date;
+                        var cap=document.createElement('div');cap.className='tww-cap';cap.textContent=date;
+                        var count=document.createElement('small'),word=document.createElement('span');word.className='tww-word';cap.append(count,word);
+                        items.forEach(function(item) { var card=document.createElement('div');card.className='chat-draw';var img=document.createElement('img');img.alt=item.word;card.appendChild(img);stack.appendChild(card); });
+                        cell.append(stack,cap);days.appendChild(cell);
+                        function update(k) { at[date]=k;stack.dataset.current=k;count.textContent=(k+1)+' / '+items.length+' 张';word.textContent=items[k].word;
+                            Array.from(stack.children).forEach(async function(card,i) { var im=card.querySelector('img');if(Math.abs(i-k)>2||im.dataset.loaded)return;im.dataset.loaded='1';try {im.src=await translateWordImage(items[i].id,true);}catch(e){delete im.dataset.loaded;} }); }
+                        stack._load=function(){update(at[date]||0);};
+                        chatDrawStack(stack,items.length,at[date]||0,async function(k) {try {var url=await translateWordImage(items[k].id,false);if(!wall.isConnected)return;genImgLightbox(url);var mask=document.querySelector('.gen-lightbox-mask');if(mask)mask.style.zIndex='100060';}catch(e){showToast(e.message);}},update);
+                        count.textContent=((at[date]||0)+1)+' / '+items.length+' 张';word.textContent=items[at[date]||0].word;stack.dataset.current=at[date]||0;observer.observe(stack);
                     });
                     if(!data.items.length) body.textContent='还没有单词图，生成后会自动收进来；图片箱里画的也在这里。';
                 } catch(e) { body.textContent=e.message; }
