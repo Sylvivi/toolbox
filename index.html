@@ -4570,7 +4570,6 @@ body {
         .translate-merged .tw-token { all:unset; cursor:pointer; border-bottom:1px dotted var(--accent); }
         .translate-merged .tw-token:focus-visible { outline:1px solid var(--accent); }
         .translate-merged .tw-token[aria-pressed="true"] { background:var(--accent-light); color:var(--accent-read,var(--accent)); border-radius:3px; }
-        .tw-picked { display:flex;flex-wrap:wrap;gap:5px;flex-basis:100%; }
         .tw-card { margin:0.6em 0; max-width:260px; font-size:12px; color:var(--text-muted); }
         .tw-card summary { cursor:pointer; padding:4px 0; overflow-wrap:anywhere; }
         .tw-card .chat-draw { margin:6px 0; }
@@ -40083,10 +40082,9 @@ body {
         }
         function translateWordTools(msgIdx) {
             return '<div class="tw-tools" hidden><div class="tw-form">'
-                + '<div class="tw-picked" aria-live="polite"></div>'
-                + '<input aria-label="补充英文单词或短语" placeholder="也可输入 coffee mug；多个用逗号分开" maxlength="400">'
-                + '<button type="button" data-tw-draw>分别配图</button>'
-                + '<span class="tw-hint">可多选原文单词，再点一次取消选择。</span></div></div>';
+                + '<input aria-label="要配图的单词或词组" placeholder="点选填入，如 coffee table，也可直接修改" maxlength="80">'
+                + '<button type="button" data-tw-draw>配图</button>'
+                + '<span class="tw-hint">点选组成词组，再点一次取消；每次生成一张。</span></div></div>';
         }
         function translateWordOn() { return localStorage.getItem('translate_wordpic_on') === '1'; }
         async function translateWordApi(path, body, image) {
@@ -40200,14 +40198,15 @@ body {
             root.querySelectorAll('.tw-token').forEach(function(t) { t.replaceWith(document.createTextNode(t.textContent)); });
             root.querySelectorAll('p[data-p]').forEach(function(p) {
                 p.normalize(); if (!on) return;
-                var walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), nodes = [], n;
+                var walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), nodes = [], n, tokenIndex = 0;
                 while ((n = walker.nextNode())) nodes.push(n);
                 nodes.forEach(function(node) {
                     var frag = document.createDocumentFragment(), text = node.textContent, last = 0;
                     text.replace(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g, function(word, offset) {
                         frag.appendChild(document.createTextNode(text.slice(last, offset)));
                         var b = document.createElement('button'); b.type = 'button'; b.className = 'tw-token'; b.textContent = word;
-                        var picked = (root._twSelected || []).some(function(v) { return v.para === Number(p.dataset.p) && v.word.toLowerCase() === word.toLowerCase(); });
+                        var index=tokenIndex++;b.dataset.wordIndex=index;
+                        var picked = (root._twSelected || []).some(function(v) { return v.para === Number(p.dataset.p) && v.index === index; });
                         b.setAttribute('aria-pressed', String(picked)); frag.appendChild(b); last = offset + word.length; return word;
                     });
                     frag.appendChild(document.createTextNode(text.slice(last))); node.replaceWith(frag);
@@ -40230,13 +40229,8 @@ body {
             var para = 1;
             root._twSelected = [];
             function paintPicked() {
-                var chosen = tools.querySelector('.tw-picked'); chosen.replaceChildren();
-                root._twSelected.forEach(function(item) {
-                    var b = document.createElement('button'); b.type = 'button'; b.textContent = item.word + ' ×';
-                    b.setAttribute('aria-label', '取消 ' + item.word);
-                    b.onclick = function() { root._twSelected = root._twSelected.filter(function(x) { return x !== item; }); paintPicked(); translateWordApply(root, translateWordOn()); };
-                    chosen.appendChild(b);
-                });
+                root._twSelected.sort(function(a,b){return a.para-b.para||a.index-b.index;});
+                input.value=root._twSelected.map(function(item){return item.word;}).join(' ');
             }
             chatDrawHydrate(root, false);
             root.querySelectorAll('[data-wordpic]').forEach(function(wrap) {
@@ -40248,8 +40242,9 @@ body {
                 if (token) {
                     e.stopPropagation(); var pickedPara = token.closest('p[data-p]'); para = Number(pickedPara.dataset.p);
                     var word = token.textContent, selected = root._twSelected;
-                    var idx = selected.findIndex(function(x) { return x.para === para && x.word.toLowerCase() === word.toLowerCase(); });
-                    if (idx < 0) selected.push({word:word, para:para}); else selected.splice(idx, 1);
+                    var index=Number(token.dataset.wordIndex);
+                    var idx = selected.findIndex(function(x) { return x.para === para && x.index === index; });
+                    if (idx < 0) selected.push({word:word, para:para,index:index}); else selected.splice(idx, 1);
                     paintPicked(); translateWordApply(root, true);
                     pickedPara.insertAdjacentElement('afterend', tools);
                     requestAnimationFrame(function() { if(tools.isConnected) tools.scrollIntoView({block:'nearest'}); });
@@ -40258,28 +40253,23 @@ body {
                 if (e.target.closest('.tw-tools, .tw-card')) e.stopPropagation();
             });
             form.querySelector('[data-tw-draw]').onclick = function() {
-                var batch = root._twSelected.slice();
-                input.value.split(/[,，;；\n]+/).forEach(function(w) { if (w.trim()) batch.push({word:w.trim(), para:para}); });
-                if (!batch.length) { hint.textContent = '先点选原文里的词，可以多选；也可以输入单词或短语。'; return; }
-                if (batch.some(function(x) { return !/^[A-Za-z][A-Za-z ’'\-]{0,79}$/.test(x.word); })) { hint.textContent = '输入英文物品名或短语，多个用逗号分开，例如 colander, coffee mug。'; return; }
+                var word=input.value.trim();
+                if (!word) { hint.textContent = '先点选原文里的词，或直接输入一个词组。'; return; }
+                if (!/^[A-Za-z][A-Za-z ’'\-]{0,79}$/.test(word)) { hint.textContent = '请输入一个英文单词或词组，例如 coffee table。'; return; }
                 if (!bkSyncCfg()) { hint.textContent = '先在设置里连接书库同步，单词配图会沿用这个连接，使用自有网关 2.6。'; return; }
                 var msgIdx = Number(root.dataset.wordmsg), msg = chatMessages[msgIdx];
                 if (!msg || !msg.translateMode) return;
-                var pics = msg.wordPictures || [], jobs = [];
-                batch.forEach(function(item) {
-                    var found = pics.find(function(p) { return p.para === item.para && p.word.toLowerCase() === item.word.toLowerCase(); });
-                    if (found) { var old = root.querySelector('[data-draw="' + found.id + '"]'); if (old) old.closest('details').open = true; return; }
-                    var p = root.querySelector('p[data-p="' + item.para + '"]'); if (!p) return;
-                    var pic = { id:'gi_w_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8),
-                        word:item.word, para:item.para, prompt:translateWordPrompt(item.word, p.textContent) };
-                    pics.push(pic); jobs.push(pic);
-                    var anchor = p; while (anchor.nextElementSibling && anchor.nextElementSibling.matches('.tw-card')) anchor = anchor.nextElementSibling;
-                    anchor.insertAdjacentHTML('afterend', translateWordCard(pic));
-                });
+                var pics = msg.wordPictures || [], at=root._twSelected.length?root._twSelected[0].para:para;
+                var found=pics.find(function(p){return p.para===at&&p.word.toLowerCase()===word.toLowerCase();});
+                if(found){var old=root.querySelector('[data-draw="'+found.id+'"]');if(old)old.closest('details').open=true;hint.textContent='这个词组已经有配图，没画成的可以点图片位置重试。';return;}
+                var p=root.querySelector('p[data-p="'+at+'"]');if(!p)return;
+                var context=root._twSelected.length?Array.from(new Set(root._twSelected.map(function(item){return item.para;}))).map(function(n){return root.querySelector('p[data-p="'+n+'"]').textContent;}).join('\n'):p.textContent;
+                var pic={id:'gi_w_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),word:word,para:at,prompt:translateWordPrompt(word,context)};
+                pics.push(pic);var anchor=p;while(anchor.nextElementSibling&&anchor.nextElementSibling.matches('.tw-card'))anchor=anchor.nextElementSibling;anchor.insertAdjacentHTML('afterend',translateWordCard(pic));
                 msg.wordPictures = pics; chatSaveCurrentConv(true);
-                jobs.forEach(function(pic) { chatDrawRun(root.querySelector('[data-draw="' + pic.id + '"]'), pic.prompt, false); });
+                chatDrawRun(root.querySelector('[data-draw="'+pic.id+'"]'),pic.prompt,false);
                 root._twSelected = []; input.value = ''; paintPicked(); translateWordApply(root, translateWordOn());
-                hint.textContent = jobs.length ? '已开始画 ' + jobs.length + ' 张，图片各自留在原句下面。' : '这些词已经有配图卡片啦；没画成的点图片位置重试。';
+                hint.textContent = '正在为这个词组配图，图片会留在原句下面。';
             };
             input.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); form.querySelector('[data-tw-draw]').click(); } });
         }
