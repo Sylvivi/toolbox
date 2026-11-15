@@ -40236,11 +40236,14 @@ body {
             root.addEventListener('click', function(e) {
                 var token = e.target.closest('.tw-token');
                 if (token) {
-                    e.stopPropagation(); para = Number(token.closest('p[data-p]').dataset.p);
+                    e.stopPropagation(); var pickedPara = token.closest('p[data-p]'); para = Number(pickedPara.dataset.p);
                     var word = token.textContent, selected = root._twSelected;
                     var idx = selected.findIndex(function(x) { return x.para === para && x.word.toLowerCase() === word.toLowerCase(); });
                     if (idx < 0) selected.push({word:word, para:para}); else selected.splice(idx, 1);
-                    paintPicked(); translateWordApply(root, true); return;
+                    paintPicked(); translateWordApply(root, true);
+                    pickedPara.insertAdjacentElement('afterend', tools);
+                    requestAnimationFrame(function() { if(tools.isConnected) tools.scrollIntoView({block:'nearest'}); });
+                    return;
                 }
                 if (e.target.closest('.tw-tools, .tw-card')) e.stopPropagation();
             });
