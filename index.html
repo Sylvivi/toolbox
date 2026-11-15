@@ -6793,8 +6793,6 @@ body {
                              ⚠️同日她又说「显示和重答要换个位置」——重答在上、显示在下，别调回去。 -->
                         <button id="clawdRegenBtn" onclick="clawdMenuAct('regen')">🔄 重答</button>
                         <button id="clawdMsgToolsBtn" onclick="clawdMenuAct('msgtools')">👁 显示</button>
-                        <button id="clawdWordPicBtn" style="display:none" role="switch" aria-checked="false" onclick="clawdMenuAct('wordpic')">配图 · 关</button>
-                        <button id="clawdWordWallBtn" style="display:none" onclick="clawdMenuAct('wordwall')">图片墙</button>
                         <button id="clawdNextChapBtn" onclick="clawdMenuAct('nextchap')">⏭️ 续章</button>
                         <button onclick="clawdMenuAct('model')">🦀 clawd</button>
                     </div>
@@ -20803,6 +20801,13 @@ body {
                       return !!(ov && ov.classList.contains('show') && !document.body.classList.contains('dark'));
                   },
                   go: function () { if (typeof toggleChatMaskChip === 'function') toggleChatMaskChip(); } },
+                { id:'fabWordPick', t:'多选配图', wordToggle:true,
+                  svg:'<path d="M4 6h15M4 12h6M4 18h6"></path><path d="m13 15 3 3 5-6"></path>',
+                  show:function() { var ov=document.getElementById('chatModalOverlay'); return !!(ov && ov.classList.contains('show') && chatTranslateMode); },
+                  go:function() { translateWordToggle(); } },
+                { id:'fabWordWall', t:'单词图片墙',
+                  svg:'<rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8" cy="8" r="1.5"></circle><path d="m21 15-5-5L5 21"></path>',
+                  go:function() { translateWordWall(); } },
                 /* 11-09 岚：点选几段一起「拆句」「缩写」（她选的虚线框）。只在读小说的界面出现——别处点了没东西可选。
                    排在最外侧：存小红书仍挨着球（最常用的离手指最近）。再点一次＝退出点选。 */
                 { t: '点选几段', svg: '<rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3.2 2.8"></rect>',
@@ -20937,6 +20942,10 @@ body {
                 list.forEach(function (a, i) {
                     var b = document.createElement('div');
                     b.className = 'fab-act'; b.title = a.t;
+                    if (a.id) b.id = a.id;
+                    b.setAttribute('role', a.wordToggle ? 'switch' : 'button');
+                    if (a.wordToggle) { b.setAttribute('aria-checked', String(translateWordOn())); b.title += translateWordOn() ? ' · 开' : ' · 关'; if (translateWordOn()) b.style.background='var(--accent-light)'; }
+                    b.setAttribute('aria-label', b.title);
                     b.style.animationDelay = (i * 0.035) + 's';
                     b.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
                                   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + a.svg + '</svg>';
@@ -23456,9 +23465,6 @@ body {
             var bmb = document.getElementById('clawdBookmarkBtn');
             var pureChat = !inBook && !(typeof chatTranslateMode !== 'undefined' && chatTranslateMode);
             if (bmb) bmb.style.display = (inBook || pureChat) ? 'none' : '';
-            var wpb = document.getElementById('clawdWordPicBtn');
-            if (wpb) { wpb.style.display = chatTranslateMode ? '' : 'none'; wpb.textContent = '配图 · ' + (translateWordOn() ? '开' : '关'); wpb.setAttribute('aria-checked', String(translateWordOn())); }
-            var wwb = document.getElementById('clawdWordWallBtn'); if (wwb) wwb.style.display = chatTranslateMode ? '' : 'none';
         }
 
         function clawdToggleMenu() {
@@ -23553,8 +23559,6 @@ body {
             if (what === 'pins') { chatOpenPinPanel(); return; }
             if (what === 'genimg') { genImageOpenDialog(); return; }
             if (what === 'msgtools') { clawdToggleMsgTools(); return; }
-            if (what === 'wordpic') { translateWordToggle(); return; }
-            if (what === 'wordwall') { translateWordWall(); return; }
             if (what === 'model') { chatOpenModelSheet(); return; }
             if (what === 'summary') { if (chatReaderMode) readerShowSummaryModal(); else chatShowSummaryModal(); return; }
             // 阅读/翻译模式下，书签/搜索/导航不再依赖横栏——直接浮出来，横栏始终不露面
