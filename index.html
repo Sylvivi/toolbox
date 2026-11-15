@@ -40080,14 +40080,14 @@ body {
             return '<details class="tw-card" open><summary>' + esc(pic.word) + ' · 生活配图</summary>'
                 + '<div class="chat-gen-wrap chat-draw" data-wordpic="' + esc(pic.word) + '" data-draw="' + esc(pic.id) + '">'
                 + '<img class="chat-gen-img" data-drawimg="' + esc(pic.id) + '" alt="' + esc(pic.prompt) + '" style="display:none">'
-                + '<div class="chat-gen-ph chat-draw-ph">点这里画出来</div></div><div class="tw-cloud" data-cloud-id="' + esc(pic.id) + '">自动存网盘 · 自有网关 2.6</div></details>';
+                + '<div class="chat-gen-ph chat-draw-ph">点这里画出来</div></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="tw-cloud" data-cloud-id="' + esc(pic.id) + '">每天凌晨4点存网盘</div><button type="button" data-tw-delete="' + esc(pic.id) + '" style="font:inherit;font-size:11px;color:inherit;background:transparent;border:1px solid currentColor;padding:2px 7px">删除</button></div></details>';
         }
         function translateWordTools(msgIdx) {
             return '<div class="tw-tools" hidden><div class="tw-form">'
                 + '<div class="tw-picked" aria-live="polite"></div>'
                 + '<input aria-label="补充英文单词或短语" placeholder="也可输入 coffee mug；多个用逗号分开" maxlength="400">'
                 + '<button type="button" data-tw-draw>分别配图</button>'
-                + '<span class="tw-hint">可多选原文单词，再点分别配图；自有网关 2.6，自动存网盘。</span></div></div>';
+                + '<span class="tw-hint">可多选原文单词；自有网关 2.6，每天凌晨4点存网盘。</span></div></div>';
         }
         function translateWordOn() { return localStorage.getItem('translate_wordpic_on') === '1'; }
         async function translateWordApi(path, body, image) {
@@ -40110,7 +40110,7 @@ body {
             if (localStorage.getItem(key)) return;
             _wordCloudBusy[id] = true;
             try {
-                await translateWordApi('/put', {id:id, word:word, data:url}); localStorage.setItem(key, '1'); labels('自动存网盘 · 已交给相册同步');
+                await translateWordApi('/put', {id:id, word:word, data:url}); localStorage.setItem(key, '1'); labels('已保留 · 每天凌晨4点存网盘');
             } catch(e) { labels('还没同步，点此重试：' + e.message); }
             finally { delete _wordCloudBusy[id]; }
         }
@@ -40134,11 +40134,23 @@ body {
             } catch(e) { status('没画成：' + e.message + '，点这里重试', true); }
             finally { delete _drawBusy[id]; }
         }
+        async function translateWordDelete(id) {
+            if (_drawBusy[id]) { showToast('这张还在画，画好后就能删除'); return false; }
+            if (!confirm('删除这张配图？原句和图片墙里都会移除；已存网盘的，会在下次凌晨4点同步时删除。')) return false;
+            try {
+                await translateWordApi('/delete', {id:id}); await genImgDel(id); localStorage.removeItem('tw_cloud_' + id);
+                var list=chatGetHistory();list.forEach(function(conv) { (conv.messages||[]).forEach(function(msg) { if(msg.wordPictures) msg.wordPictures=msg.wordPictures.filter(function(pic){return pic.id!==id;}); }); });
+                chatMessages.forEach(function(msg) { if(msg.wordPictures)msg.wordPictures=msg.wordPictures.filter(function(pic){return pic.id!==id;}); });
+                chatSetHistory(list);chatSaveCurrentConv(true);
+                document.querySelectorAll('.chat-draw[data-draw="'+id+'"]').forEach(function(w){var card=w.closest('.tw-card');if(card)card.remove();});
+                showToast('已删除，这张不会再上传');return true;
+            } catch(e) { showToast('没删成：'+e.message);return false; }
+        }
         async function translateWordWall() {
             var existing = document.getElementById('tw-wall'); if (existing) { existing._close(); return; }
             var backdrop=document.createElement('div');backdrop.id='tw-wall-bg';document.body.appendChild(backdrop);
             var wall = document.createElement('div'); wall.id = 'tw-wall';
-            wall.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:end;padding:22px 18px 6px"><b style="font-size:26px;letter-spacing:-1px">图片墙</b><button data-refresh style="border:0;background:transparent;color:inherit;font:inherit;font-size:12px">刷新</button></div><div data-count style="padding:0 18px 8px;font-size:12px;color:var(--text-muted)"></div><div class="tww-body">正在找图片…</div><button data-close style="padding:14px;border:0;background:transparent;color:inherit;font:inherit">返回</button>';
+            wall.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:end;padding:16px 18px 6px"><b style="font-size:17px">图片墙</b><button data-refresh style="border:0;background:transparent;color:inherit;font:inherit;font-size:12px">刷新</button></div><div data-count style="padding:0 18px 8px;font-size:12px;color:var(--text-muted)"></div><div class="tww-body">正在找图片…</div><button data-close style="padding:14px;border:0;background:transparent;color:inherit;font:inherit">返回</button>';
             document.body.appendChild(wall);
             var observer, at = {};
             function close() { if(observer) observer.disconnect(); wall.remove();backdrop.remove();document.removeEventListener('keydown',onKey); }
@@ -40158,6 +40170,7 @@ body {
                     var days=document.createElement('div');days.className='tww-days';body.appendChild(days);
                     observer = new IntersectionObserver(function(entries) { entries.forEach(function(entry) { if(entry.isIntersecting) { observer.unobserve(entry.target); entry.target._load(); } }); },{root:body,rootMargin:'150px'});
                     groups.forEach(function(items,date) {
+                        at[date]=Math.min(at[date]||0,items.length-1);
                         var cell=document.createElement('div');cell.className='tww-cell';
                         var stack=document.createElement('div');stack.className='tww-stack';stack.dataset.day=date;
                         var cap=document.createElement('div');cap.className='tww-cap';cap.textContent=date;
@@ -40167,7 +40180,7 @@ body {
                         function update(k) { at[date]=k;stack.dataset.current=k;count.textContent=(k+1)+' / '+items.length+' 张';word.textContent=items[k].word;
                             Array.from(stack.children).forEach(async function(card,i) { var im=card.querySelector('img');if(Math.abs(i-k)>2||im.dataset.loaded)return;im.dataset.loaded='1';try {im.src=await translateWordImage(items[i].id,true);}catch(e){delete im.dataset.loaded;} }); }
                         stack._load=function(){update(at[date]||0);};
-                        chatDrawStack(stack,items.length,at[date]||0,async function(k) {try {var url=await translateWordImage(items[k].id,false);if(!wall.isConnected)return;genImgLightbox(url);var mask=document.querySelector('.gen-lightbox-mask');if(mask)mask.style.zIndex='100060';}catch(e){showToast(e.message);}},update);
+                        chatDrawStack(stack,items.length,Math.min(at[date]||0,items.length-1),async function(k) {try {var url=await translateWordImage(items[k].id,false);if(!wall.isConnected)return;genImgLightbox(url);var mask=document.querySelector('.gen-lightbox-mask');if(mask){mask.style.zIndex='100060';var del=document.createElement('button');del.textContent='删除';del.style='position:absolute;bottom:24px;right:24px;padding:8px 16px';del.onclick=async function(e){e.stopPropagation();if(await translateWordDelete(items[k].id)){mask.click();at[date]=0;paint();}};mask.appendChild(del);}}catch(e){showToast(e.message);}},update);
                         count.textContent=((at[date]||0)+1)+' / '+items.length+' 张';word.textContent=items[at[date]||0].word;stack.dataset.current=at[date]||0;observer.observe(stack);
                     });
                     if(!data.items.length) body.textContent='还没有单词图，生成后会自动收进来；图片箱里画的也在这里。';
@@ -40234,6 +40247,7 @@ body {
             });
             translateWordApply(root, translateWordOn());
             root.addEventListener('click', function(e) {
+                var del=e.target.closest('[data-tw-delete]');if(del){e.stopPropagation();translateWordDelete(del.dataset.twDelete);return;}
                 var token = e.target.closest('.tw-token');
                 if (token) {
                     e.stopPropagation(); var pickedPara = token.closest('p[data-p]'); para = Number(pickedPara.dataset.p);
