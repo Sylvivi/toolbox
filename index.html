@@ -3885,6 +3885,12 @@ body {
            CSS 判断不了字体有几个字重 → 由 readingApplyFonts 在 body 上挂
            `rf-mw-<槽位>`（mw = multi-weight），挂了才跟随。
            ⚠️**没选字体的槽位也算「跟随」**：它 inherit 的就是正文那个字体。 */
+        /* 标句末（2026-11-15 岚，她读《米德尔马契》中译本：长段落里看不清每句在哪收尾）。
+           按书开（分章设置里「标句末」），只标长段落（见 rdSentEndLong）。
+           句末「。！？」换主题色、加粗；「；」同色淡一档、不加粗——分得清大停顿和小停顿。
+           ⚠️不放大、不加空隙：中文句号本来就显眼，她要的就是颜色。 */
+        .reading-merged .rd-se { color: var(--accent); font-weight: 700; }
+        .reading-merged .rd-se.rd-se-semi { font-weight: inherit; opacity: .55; }
         .reading-merged .reading-quote,
         .reading-merged .reading-keysent { font-weight: 400; }
         /* ⚠️11-09 她：「字重是不是只控制了正文，没有控制引号内短句」。短句**实际用哪个字体**看「长短分工」开没开：
@@ -6955,6 +6961,11 @@ body {
                     <label style="display:flex;align-items:center;gap:.5em;font-size:12px;color:var(--text-muted);cursor:pointer">
                         <input type="checkbox" id="rbAnthChk" onchange="rbSetAnthology(this.checked)">
                         <span>短篇集</span>
+                    </label>
+                    <!-- 标句末（2026-11-15）：也是按书的，跟短篇集放一排，不另加按钮。见 rbSetSentEnd -->
+                    <label style="display:flex;align-items:center;gap:.5em;font-size:12px;color:var(--text-muted);cursor:pointer">
+                        <input type="checkbox" id="rbSentEndChk" onchange="rbSetSentEnd(this.checked)">
+                        <span>标句末</span>
                     </label>
                 </div>
                 </div>
@@ -26738,7 +26749,76 @@ body {
         var _KEYSENT_MIN = 4;   // 精句核心(去标点)最少字数，避免点亮「对。」这种没意义的短句
         // 把一段原文处理成内层 HTML：引号/人名高亮照旧；并把「最短的完整句」包进 .reading-keysent（亮不亮由精句开关的 CSS 管）。
         // 一直包（与开关无关），所以切换精句样式只动 CSS、不必重排；缓存签名也不用带精句状态。
+        /* ===== 标句末（2026-11-15 岚）=====
+           她读《米德尔马契》中译本：「长段落真的太长了，我需要看到每个句子的结尾」，
+           她自己的点子是把句末的句号问号变个颜色。定下来的（一问一答）：
+             · 只对**这一本书**开（book.sentEnd，开关在分章设置「短篇集」旁边）；
+             · 只标**长段落**——超过三句、或者 150 字以上（她：「短段落还好」，短的保持干净，颜色才显得醒目）；
+             · 「。！？」主题色加粗，「；」同色淡一档（样式见 .rd-se）。
+           两条路，判定用同一个 rdSentEndLong，保证结果一致：
+             ① 新渲染：readingBuildParaInner 拼好 HTML 后 rdSentEndHtml 只在**标签之外**的文字里包 span；
+             ② 开关当场切：rdSentEndInPlace 就地改已显示的段落，不重排、不跳位置。
+           ⚠️拆旧 span 一律「把孩子搬出来」，别用 textContent 压平——句号可能正好在划线 mark 里
+             （跟 readingRehighlightNamesInPlace 那条是同一个坑，见 docs/阅读排版与小注.md）。 */
+        function rdSentEndOn() {
+            try {
+                var id = (typeof readerBookId !== 'undefined' && readerBookId) ? readerBookId
+                       : (typeof rbActiveBookId !== 'undefined' ? rbActiveBookId : null);
+                var b = id && typeof rbGetBook === 'function' ? rbGetBook(id) : null;
+                return !!(b && b.sentEnd);
+            } catch (e) { return false; }
+        }
+        function rdSentEndLong(text) {
+            text = String(text || '');
+            if (text.length >= 150) return true;
+            var m = text.match(/[。！？]+/g);   // 「？！」「。。。」这种连着的算一句
+            return !!(m && m.length > 3);
+        }
+        function rdSentEndHtml(h) {
+            return h.replace(/(<[^>]*>)|([。！？]+)|(；)/g, function (all, tag, end, semi) {
+                if (tag) return tag;
+                if (end) return '<span class="rd-se">' + end + '</span>';
+                return '<span class="rd-se rd-se-semi">；</span>';
+            });
+        }
+        function rdSentEndInPlace(on) {
+            var ps = document.querySelectorAll('.reading-merged p[data-p]');
+            for (var i = 0; i < ps.length; i++) {
+                var p = ps[i];
+                var olds = p.querySelectorAll('.rd-se');
+                for (var j = 0; j < olds.length; j++) {
+                    var s = olds[j];
+                    while (s.firstChild) s.parentNode.insertBefore(s.firstChild, s);
+                    s.parentNode.removeChild(s);
+                }
+                p.normalize();
+                if (!on || p.classList.contains('reading-chap-title') || !rdSentEndLong(p.textContent)) continue;
+                var walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT, null), nodes = [], n;
+                while ((n = walker.nextNode())) nodes.push(n);
+                nodes.forEach(function (node) {
+                    var text = node.nodeValue;
+                    if (!/[。！？；]/.test(text)) return;
+                    var frag = document.createDocumentFragment(), re = /[。！？]+|；/g, last = 0, m;
+                    while ((m = re.exec(text)) !== null) {
+                        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+                        var sp = document.createElement('span');
+                        sp.className = m[0] === '；' ? 'rd-se rd-se-semi' : 'rd-se';
+                        sp.textContent = m[0];
+                        frag.appendChild(sp);
+                        last = m.index + m[0].length;
+                    }
+                    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+                    node.parentNode.replaceChild(frag, node);
+                });
+            }
+        }
+
         function readingBuildParaInner(raw, nre) {
+            var _se = rdSentEndOn() && rdSentEndLong(raw);
+            if (_se) return rdSentEndHtml(readingBuildParaInnerBase(raw, nre));
+            return readingBuildParaInnerBase(raw, nre);
+        }
+        function readingBuildParaInnerBase(raw, nre) {
             var proc = function (seg) {
                 var h = readingHighlightQuotes(esc(seg));
                 if (nre) h = readingWrapNames(h, nre);
@@ -27587,6 +27667,19 @@ body {
             if (!c) return;
             var b = (typeof rbActiveBookId !== 'undefined') && rbGetBook(rbActiveBookId);
             c.checked = !!(b && b.anthology);
+            var se = document.getElementById('rbSentEndChk');
+            if (se) se.checked = !!(b && b.sentEnd);
+        }
+        /* 「标句末」开关（2026-11-15 岚）。按书记在 `book.sentEnd`，跟 anthology 一样跟着云同步走。
+           勾上/取消都**就地**改已经显示的段落（rdSentEndInPlace），不跳位置；之后新渲染的章节走 readingBuildParaInner。 */
+        function rbSetSentEnd(on) {
+            var b = (typeof rbActiveBookId !== 'undefined') && rbGetBook(rbActiveBookId);
+            if (!b) return;
+            b.sentEnd = !!on;
+            if (typeof rbSave === 'function') rbSave();
+            if (typeof _readingMergeCache === 'object' && _readingMergeCache) _readingMergeCache.text = null;   // 缓存里是旧样子
+            rdSentEndInPlace(!!on);
+            showToast(on ? '这本书的长段落会标出句末' : '已不标句末');
         }
         function rbSetAnthology(on) {
             var b = (typeof rbActiveBookId !== 'undefined') && rbGetBook(rbActiveBookId);
@@ -39815,7 +39908,7 @@ body {
             var pHtml;
             // ⚠️缓存签名要带 rdMode：下面「第一段＝章节名」那条只在阅读模式成立，
             // 同一段文字在两种模式下该不该包 .reading-chap-title 是不一样的（不带的话会串出隐形的错样式）
-            if (_readingMergeCache.text === originalText && _readingMergeCache.ps && _readingMergeCache.namesSig === _namesSig && _readingMergeCache.rdMode === !!chatReaderMode) {
+            if (_readingMergeCache.text === originalText && _readingMergeCache.ps && _readingMergeCache.namesSig === _namesSig && _readingMergeCache.rdMode === !!chatReaderMode && _readingMergeCache.se === rdSentEndOn()) {   // se：标句末开关（按书），切了要重包
                 pHtml = _readingMergeCache.ps;
             } else {
                 var lines = originalText.split('\n');
@@ -39840,7 +39933,7 @@ body {
                     var _tcls = (READING_TITLE_RE.test(paras[p]) || _isRdTitle) ? ' class="reading-chap-title"' : '';
                     pHtml.push('<p data-p="' + (p + 1) + '"' + _tcls + ' style="white-space:pre-wrap;word-break:break-word;margin:0.5em 0">' + _ph + '</p>');
                 }
-                _readingMergeCache = { text: originalText, ps: pHtml, namesSig: _namesSig, rdMode: !!chatReaderMode };
+                _readingMergeCache = { text: originalText, ps: pHtml, namesSig: _namesSig, rdMode: !!chatReaderMode, se: rdSentEndOn() };
             }
             var comments = readingModeParseComments(aiText);
             // 问答时间标记：整章摊成一张表，循环里直接查（开关关着就连查都不查）
