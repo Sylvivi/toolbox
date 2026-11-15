@@ -3888,9 +3888,12 @@ body {
         /* 标句末（2026-11-15 岚，她读《米德尔马契》中译本：长段落里看不清每句在哪收尾）。
            按书开（分章设置里「标句末」），只标长段落（见 rdSentEndLong）。
            句末「。！？」换主题色、加粗；「；」同色淡一档、不加粗——分得清大停顿和小停顿。
-           ⚠️不放大、不加空隙：中文句号本来就显眼，她要的就是颜色。 */
-        .reading-merged .rd-se { color: var(--accent); font-weight: 700; }
-        .reading-merged .rd-se.rd-se-semi { font-weight: inherit; opacity: .55; }
+           （原想「不放大」，当天她说不显眼，改成放大＋描粗，见下面 .rd-se） */
+        /* 11-15 当天她：「句号感觉不显眼诶」——中文「。」是格子左下角一个小圈，光换色加粗不够。
+           → 放大到 1.3 倍（line-height:0，不把这一行撑高）＋ 同色 text-shadow 把圈描粗。分号不跟着放大，仍是淡一档。
+           ⚠️别改成 inline-block＋transform 放大：inline-block 会让「。」能落到行首，破了标点禁则。 */
+        .reading-merged .rd-se { color: var(--accent); font-weight: 700; font-size: 1.3em; line-height: 0; text-shadow: 0 0 .5px currentColor, 0 0 .5px currentColor; }
+        .reading-merged .rd-se.rd-se-semi { font-weight: inherit; font-size: inherit; text-shadow: none; opacity: .75; }   /* .55 截图里淡得几乎看不见，提到 .75 */
         .reading-merged .reading-quote,
         .reading-merged .reading-keysent { font-weight: 400; }
         /* ⚠️11-09 她：「字重是不是只控制了正文，没有控制引号内短句」。短句**实际用哪个字体**看「长短分工」开没开：
@@ -27679,6 +27682,7 @@ body {
             if (typeof rbSave === 'function') rbSave();
             if (typeof _readingMergeCache === 'object' && _readingMergeCache) _readingMergeCache.text = null;   // 缓存里是旧样子
             rdSentEndInPlace(!!on);
+            if (typeof rdGlRelayoutSoon === 'function') rdGlRelayoutSoon();   // 句号放大了一点，小注按新位置重摆
             showToast(on ? '这本书的长段落会标出句末' : '已不标句末');
         }
         function rbSetAnthology(on) {
