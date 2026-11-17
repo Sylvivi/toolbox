@@ -16177,13 +16177,21 @@ body {
                 while (isGap(b.previousElementSibling)) b.previousElementSibling.remove();
                 while (isGap(b.nextElementSibling)) b.nextElementSibling.remove(); });
         }
-        function _drawOpenBig(img, url) { img.onclick = async function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); var st = img.closest('.cds');
+        function _drawOpenBig(img, url) { img.onclick = function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); var st = img.closest('.cds');
             var images = st ? [].slice.call(st.querySelectorAll('img.chat-gen-img')).filter(function(x) { return x.src && !/^about:|^$/.test(x.src) && x.src !== location.href; }) : [img];
-            // 2026-11-17：小卡片上可能只是缩略图（genImgShow），点开大图时才把原图取回来换上
-            await Promise.all(images.map(async function(x) { if (x.getAttribute('data-thumb') !== '1') return; var w = x.closest('.chat-draw'), gid = x.getAttribute('data-drawimg') || x.getAttribute('data-genimg') || (w && w.getAttribute('data-draw')); var full = gid && await genImgGet(gid); if (full) { x.src = full; x.removeAttribute('data-thumb'); } }));
-            if (img.getAttribute('data-thumb') !== '1') url = img.src;
-            var prompts = await Promise.all(images.map(async function(x) { return await genImgPromptGet(x.getAttribute('data-drawimg') || x.getAttribute('data-genimg')) || (/^(生成的插图|插图)$/.test(x.alt) ? '' : x.alt) || ''; }));
-            genImgLightbox(url, images.map(function(x) { return x.src; }), prompts); }; }
+            /* 2026-11-17 她：「同步过来的那台点图没反应，不出大图」——上一版点开前要先把这一排原图全从服务器取完（每张两三 MB），网慢就像没反应。
+               → 一点马上开大图（先用手上的缩略图），原图后台取，到了就换上（卡片、大图、左右翻的列表一起换）；描述也先用本机的，取到云上的再补。 */
+            var gid = function (x) { var w = x.closest('.chat-draw'); return x.getAttribute('data-drawimg') || x.getAttribute('data-genimg') || (w && w.getAttribute('data-draw')); };
+            var list = images.map(function (x) { return x.src; });
+            var prompts = images.map(function (x) { return /^(生成的插图|插图)$/.test(x.alt) ? '' : (x.alt || ''); });
+            genImgLightbox(img.src, list, prompts);
+            images.forEach(function (x, k) {
+                genImgPromptGet(gid(x)).then(function (p) { if (p) prompts[k] = p; }).catch(function () {});
+                if (x.getAttribute('data-thumb') !== '1') return;
+                var th = x.src;
+                genImgGet(gid(x)).then(function (full) { if (!full) return; x.src = full; x.removeAttribute('data-thumb'); list[k] = full;
+                    document.querySelectorAll('.gen-lightbox-mask img').forEach(function (m) { if (m.src === th) m.src = full; }); }).catch(function () {});
+            }); }; }
         var _drawBusy = {}, _drawTried = {};
         function chatDrawRun(wrap, prompt, auto) {
             if (wrap.hasAttribute('data-wordpic')) return translateWordRun(wrap, prompt);
