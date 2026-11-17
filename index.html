@@ -16062,7 +16062,7 @@ body {
     // 11-17 Codex：鼠标按卡片宽度拖动，不让浏览器原生拖图打断。
     el.addEventListener('dragstart', function (e) { if (!el.classList.contains('open')) e.preventDefault(); });
     function distance(dx) { return mouse ? el.offsetWidth : dx < 0 ? sx : innerWidth - sx; }
-    el.addEventListener('pointerdown', function (e) { if (e.isPrimary === false || e.button !== 0) return; mouse = e.pointerType === 'mouse'; if (el.classList.contains('open')) { sx = null; return; } sx = lx = e.clientX; sy = e.clientY; lt = e.timeStamp; v = 0; drag = false; swiped = false; try { el.setPointerCapture(e.pointerId); } catch (_) {} });
+    el.addEventListener('pointerdown', function (e) { if (e.isPrimary === false || e.button !== 0) return; if (e.target.closest('button')) { sx = null; return; } mouse = e.pointerType === 'mouse'; if (el.classList.contains('open')) { sx = null; return; } sx = lx = e.clientX; sy = e.clientY; lt = e.timeStamp; v = 0; drag = false; swiped = false; try { el.setPointerCapture(e.pointerId); } catch (_) {} });
     el.addEventListener('pointermove', function (e) {
       if (sx === null) return; var dx = e.clientX - sx, dy = e.clientY - sy;
       if (e.timeStamp > lt) v = 0.7 * (e.clientX - lx) / (e.timeStamp - lt) + 0.3 * v; lx = e.clientX; lt = e.timeStamp;
@@ -16143,13 +16143,28 @@ body {
                     p2.textContent = '🎨 没画成（' + String(e.message || e).slice(0, 60) + '），点这里再试'; p2.onclick = function () { chatDrawRun(p2.parentNode, prompt, false); }; }); })
                 .then(function () { delete _drawBusy[id]; });
         }
+        function chatDrawMissing(w, ph, prompt) {
+            ph.textContent = '暂时没取到图片';
+            var actions = document.createElement('div'); actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
+            function button(text, run) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.style.cssText = 'padding:5px 9px;border:1.5px solid #111;background:#fffaf0;color:#111;box-shadow:2px 2px 0 #111;font:inherit;font-size:11px;cursor:pointer'; b.onclick = function(e) { e.stopPropagation(); run(); }; actions.appendChild(b); }
+            button('重新加载', function() { chatDrawHydrate(w.parentNode, false); });
+            button('重新生成', async function() {
+                if (_drawBusy[w.dataset.draw]) return;
+                ph.textContent = '正在查找原图…';
+                var url = await genImgGet(w.dataset.draw);
+                if (url) { var img = w.querySelector('img'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); genImgCloudUpload(w.dataset.draw, url, prompt); ph.remove(); return; }
+                if (confirm('暂未找到原图。重新生成会再次调用画图模型，继续吗？')) chatDrawRun(w, prompt, false);
+                else chatDrawMissing(w, ph, prompt);
+            });
+            ph.appendChild(actions);
+        }
         function chatDrawHydrate(root, auto) {   // 先找本机存过的图；没有：最新那条自动画，别的显示「点这里画出来」
             var ws = root.querySelectorAll('.chat-draw'); if (!ws.length) return;
             ws.forEach(function (w) { var id = w.getAttribute('data-draw'), img = w.querySelector('img'), ph = w.querySelector('.chat-draw-ph'), prompt = img.getAttribute('alt') || '';
                 genImgGet(id).then(function (url) {
                     if (url) { genImgCloudUpload(id, url, prompt); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
                     if (auto) chatDrawRun(w, prompt, true);
-                    else if (ph && !_drawBusy[id]) { ph.textContent = '原图暂未同步，点这里重新加载；旧图需在原设备打开对话补传'; ph.style.cursor = 'pointer'; ph.onclick = function () { chatDrawHydrate(w.parentNode, false); }; }
+                    else if (ph && !_drawBusy[id]) { ph.onclick = null; chatDrawMissing(w, ph, prompt); }
                 }); });
         }
         // 把容器里所有 <img data-genimg> 从本机 IDB 异步加载出来（共读内联图、重渲后都用它水合）
@@ -16168,7 +16183,7 @@ body {
                             genImgCloudUpload(id, dataURL, img.alt); _drawOpenBig(img, dataURL);
                             if (ph) ph.remove();
                         } else if (ph) {
-                            ph.textContent = '原图暂未同步，点这里重新加载；旧图需在原设备打开对话补传'; ph.onclick = function() { img.removeAttribute('data-loaded'); genImgHydrate(img.parentNode); };
+                            ph.textContent = '暂时没取到原图，点这里重新加载'; ph.onclick = function() { img.removeAttribute('data-loaded'); genImgHydrate(img.parentNode); };
                             ph.classList.add('chat-gen-ph-missing');
                         }
                     });
