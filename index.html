@@ -16144,19 +16144,31 @@ body {
                 .then(function () { delete _drawBusy[id]; });
         }
         function chatDrawMissing(w, ph, prompt) {
-            ph.textContent = '暂时没取到图片';
-            var actions = document.createElement('div'); actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
-            function button(text, run) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.style.cssText = 'padding:5px 9px;border:1.5px solid #111;background:#fffaf0;color:#111;box-shadow:2px 2px 0 #111;font:inherit;font-size:11px;cursor:pointer'; b.onclick = function(e) { e.stopPropagation(); run(); }; actions.appendChild(b); }
-            button('重新加载', function() { chatDrawHydrate(w.parentNode, false); });
-            button('重新生成', async function() {
-                if (_drawBusy[w.dataset.draw]) return;
-                ph.textContent = '正在查找原图…';
-                var url = await genImgGet(w.dataset.draw);
-                if (url) { var img = w.querySelector('img'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); genImgCloudUpload(w.dataset.draw, url, prompt); ph.remove(); return; }
-                if (confirm('暂未找到原图。重新生成会再次调用画图模型，继续吗？')) chatDrawRun(w, prompt, false);
-                else chatDrawMissing(w, ph, prompt);
-            });
-            ph.appendChild(actions);
+            ph.textContent = '';
+            var retry = document.createElement('button');
+            retry.type = 'button'; retry.title = '图片重试'; retry.setAttribute('aria-label', '图片重试');
+            retry.style.cssText = 'flex:none;width:30px;height:30px;padding:6px;border:1px solid var(--card-border);border-radius:50%;background:transparent;color:var(--text-muted);cursor:pointer';
+            retry.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M19 12a7 7 0 1 0-2 5M20 12l-3-4"/></svg>';
+            retry.onclick = function(e) {
+                e.stopPropagation();
+                var items = document.getElementById('chatSheetItems'); items.innerHTML = '';
+                function action(label, run) {
+                    var btn = document.createElement('button'); btn.className = 'chat-action-item'; btn.textContent = label;
+                    btn.onclick = function() { chatCloseSheet(); run(); }; items.appendChild(btn);
+                }
+                action('重新加载原图', function() { chatDrawHydrate(w.parentNode, false); });
+                action('重新生成图片', async function() {
+                    if (_drawBusy[w.dataset.draw]) return;
+                    ph.textContent = '查找中…';
+                    var url = await genImgGet(w.dataset.draw);
+                    if (url) { var img = w.querySelector('img'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); genImgCloudUpload(w.dataset.draw, url, prompt); ph.remove(); return; }
+                    if (confirm('暂未找到原图。重新生成会再次调用画图模型，继续吗？')) chatDrawRun(w, prompt, false);
+                    else chatDrawMissing(w, ph, prompt);
+                });
+                document.getElementById('chatSheetBg').classList.add('show');
+                document.getElementById('chatSheet').classList.add('show');
+            };
+            ph.appendChild(retry);
         }
         function chatDrawHydrate(root, auto) {   // 先找本机存过的图；没有：最新那条自动画，别的显示「点这里画出来」
             var ws = root.querySelectorAll('.chat-draw'); if (!ws.length) return;
