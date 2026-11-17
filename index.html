@@ -7628,6 +7628,29 @@ body {
                 } catch (e) { resolve(undefined); }
             });
         }
+        /* 小图先走缩略图（2026-11-17 岚）。她：「图片同步起来有点慢」——实测服务器上聊天原图平均 2MB 多（PNG），
+           新设备打开一段对话二十张图就要从美国拉四十多 MB；服务器早给每张存了 400 像素的 webp 缩略图（几十 KB），小卡片却直接取原图。
+           → 本机有原图照旧用原图；没有就先取缩略图（存 genimg_th_<id>，跟原图分开，别当原图再传回去），点开看大图时才取原图（_drawOpenBig）。 */
+        function genImgShow(id) {
+            return new Promise(function(resolve) {
+                if (!_idb) { resolve(null); return; }
+                try {
+                    var st = _idb.transaction('data', 'readonly').objectStore('data'), req = st.get('genimg_' + id);
+                    req.onsuccess = function() {
+                        if (req.result) { resolve({ url: req.result, thumb: false }); return; }
+                        if (!/^gi_/.test(id) || typeof translateWordImage !== 'function' || !bkSyncCfg()) { resolve(null); return; }
+                        var r2 = _idb.transaction('data', 'readonly').objectStore('data').get('genimg_th_' + id);
+                        r2.onsuccess = function() {
+                            if (r2.result) { resolve({ url: r2.result, thumb: true }); return; }
+                            translateWordImage(id, true).then(function(url) { try { _idb.transaction('data', 'readwrite').objectStore('data').put(url, 'genimg_th_' + id); } catch (e) {} localStorage.setItem('tw_cloud_' + id, '1'); resolve({ url: url, thumb: true }); })
+                                .catch(function() { genImgGet(id).then(function(u) { resolve(u ? { url: u, thumb: false } : null); }); });
+                        };
+                        r2.onerror = function() { resolve(null); };
+                    };
+                    req.onerror = function() { resolve(null); };
+                } catch (e) { resolve(null); }
+            });
+        }
         function genImgPromptGet(id, localOnly) {
             return new Promise(function(resolve) {
                 if (!_idb || !id) { resolve(''); return; }
@@ -7650,6 +7673,7 @@ body {
                     var tx = _idb.transaction('data', 'readwrite');
                     tx.objectStore('data').delete('genimg_' + id);
                     tx.objectStore('data').delete('genimg_prompt_' + id);
+                    tx.objectStore('data').delete('genimg_th_' + id);
                     tx.oncomplete = function() { if (typeof _invalidateIdbSizeCache === 'function') _invalidateIdbSizeCache(); resolve(); };
                     tx.onerror = function() { resolve(); };
                 } catch (e) { resolve(); }
@@ -16120,6 +16144,9 @@ body {
         }
         function _drawOpenBig(img, url) { img.onclick = async function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); var st = img.closest('.cds');
             var images = st ? [].slice.call(st.querySelectorAll('img.chat-gen-img')).filter(function(x) { return x.src && !/^about:|^$/.test(x.src) && x.src !== location.href; }) : [img];
+            // 2026-11-17：小卡片上可能只是缩略图（genImgShow），点开大图时才把原图取回来换上
+            await Promise.all(images.map(async function(x) { if (x.getAttribute('data-thumb') !== '1') return; var w = x.closest('.chat-draw'), gid = x.getAttribute('data-drawimg') || x.getAttribute('data-genimg') || (w && w.getAttribute('data-draw')); var full = gid && await genImgGet(gid); if (full) { x.src = full; x.removeAttribute('data-thumb'); } }));
+            if (img.getAttribute('data-thumb') !== '1') url = img.src;
             var prompts = await Promise.all(images.map(async function(x) { return await genImgPromptGet(x.getAttribute('data-drawimg') || x.getAttribute('data-genimg')) || (/^(生成的插图|插图)$/.test(x.alt) ? '' : x.alt) || ''; }));
             genImgLightbox(url, images.map(function(x) { return x.src; }), prompts); }; }
         var _drawBusy = {}, _drawTried = {};
@@ -16173,8 +16200,8 @@ body {
         function chatDrawHydrate(root, auto) {   // 先找本机存过的图；没有：最新那条自动画，别的显示「点这里画出来」
             var ws = root.querySelectorAll('.chat-draw'); if (!ws.length) return;
             ws.forEach(function (w) { var id = w.getAttribute('data-draw'), img = w.querySelector('img'), ph = w.querySelector('.chat-draw-ph'), prompt = img.getAttribute('alt') || '';
-                genImgGet(id).then(function (url) {
-                    if (url) { genImgCloudUpload(id, url, prompt); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
+                genImgShow(id).then(function (r) { var url = r && r.url;
+                    if (url) { if (!r.thumb) genImgCloudUpload(id, url, prompt); else img.setAttribute('data-thumb', '1'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
                     if (auto) chatDrawRun(w, prompt, true);
                     else if (ph && !_drawBusy[id]) { ph.onclick = null; chatDrawMissing(w, ph, prompt); }
                 }); });
@@ -16188,11 +16215,11 @@ body {
                     if (img.getAttribute('data-loaded')) return;
                     img.setAttribute('data-loaded', '1');
                     var id = img.getAttribute('data-genimg');
-                    genImgGet(id).then(function (dataURL) {
+                    genImgShow(id).then(function (r) { var dataURL = r && r.url;
                         var ph = img.parentNode ? img.parentNode.querySelector('.chat-gen-ph') : null;
                         if (dataURL) {
                             img.src = dataURL; img.style.display = '';
-                            genImgCloudUpload(id, dataURL, img.alt); _drawOpenBig(img, dataURL);
+                            if (r.thumb) img.setAttribute('data-thumb', '1'); else genImgCloudUpload(id, dataURL, img.alt); _drawOpenBig(img, dataURL);
                             if (ph) ph.remove();
                         } else if (ph) {
                             ph.textContent = '暂时没取到原图，点这里重新加载'; ph.onclick = function() { img.removeAttribute('data-loaded'); genImgHydrate(img.parentNode); };
