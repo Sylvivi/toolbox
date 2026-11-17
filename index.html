@@ -5077,6 +5077,11 @@ body {
         }
         .gen-lightbox-mask img { max-width: 100%; max-height: 100%; border-radius: 8px; }
         .gen-lightbox-save { position:absolute;bottom:24px;left:24px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;background:#fff;color:#111;border:2px solid #111;box-shadow:3px 3px 0 #111;cursor:pointer; }
+        .gen-lightbox-prompt-toggle{position:absolute;left:78px;bottom:24px;min-height:38px;padding:0 12px;border:2px solid #111;border-radius:0;background:#f4e8a8;color:#111;box-shadow:3px 3px 0 #111;font-size:12px;font-weight:600;cursor:pointer}
+        .gen-lightbox-prompt{position:absolute;left:24px;bottom:78px;width:min(440px,calc(100% - 48px));box-sizing:border-box;border:2px solid #111;background:#fffaf0;color:#292720;box-shadow:4px 4px 0 #111;padding:10px 12px;text-align:left}
+        .gen-lightbox-prompt b{display:block;font-size:11px;font-weight:700;padding-bottom:6px;border-bottom:1px solid #111;margin-bottom:7px;letter-spacing:1px}
+        .gen-lightbox-prompt>div{max-height:min(28dvh,220px);overflow-y:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.7;user-select:text;-webkit-user-select:text}
+        .gen-lightbox-prompt[hidden],.gen-lightbox-prompt-toggle[hidden]{display:none!important}
         /* 一摞里的图点开能左右切（2026-10-07 她要的）：手机左右划，电脑点两边箭头或按方向键 */
         .gen-lightbox-mask img.glb-anim { transition: transform .2s ease-out, opacity .2s; }
         .gen-lightbox-n { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: rgba(255,255,255,.75); font-size: 12px; pointer-events: none; }
@@ -7596,12 +7601,13 @@ body {
         /* ===== 生图本机图库（IndexedDB，不进 _idbCache，按需异步存取）=====
          * 生成的图片体积大、又「只存本机不同步」，所以不走 idbGet/idbSet 那套固定键缓存，
          * 改用动态键 genimg_<id> 直接读写同一个 'data' 对象库，渲染时才按需取，避免把大图全塞进内存。*/
-        function genImgPut(id, dataURL) {
+        function genImgPut(id, dataURL, prompt) {
             return new Promise(function(resolve, reject) {
                 if (!_idb) { reject(new Error('IDB 未就绪')); return; }
                 try {
                     var tx = _idb.transaction('data', 'readwrite');
                     tx.objectStore('data').put(dataURL, 'genimg_' + id);
+                    if (typeof prompt === 'string') tx.objectStore('data').put(prompt, 'genimg_prompt_' + id);
                     tx.oncomplete = function() { if (typeof _invalidateIdbSizeCache === 'function') _invalidateIdbSizeCache(); resolve(); };
                     tx.onerror = function() { reject(tx.error || new Error('写入失败')); };
                     tx.onabort = function() { reject(tx.error || new Error('写入中止')); };
@@ -7622,12 +7628,21 @@ body {
                 } catch (e) { resolve(undefined); }
             });
         }
+        function genImgPromptGet(id) {
+            return new Promise(function(resolve) {
+                if (!_idb || !id) { resolve(''); return; }
+                try { var req = _idb.transaction('data', 'readonly').objectStore('data').get('genimg_prompt_' + id);
+                    req.onsuccess = function() { resolve(req.result || ''); }; req.onerror = function() { resolve(''); };
+                } catch(e) { resolve(''); }
+            });
+        }
         function genImgDel(id) {
             return new Promise(function(resolve) {
                 if (!_idb) { resolve(); return; }
                 try {
                     var tx = _idb.transaction('data', 'readwrite');
                     tx.objectStore('data').delete('genimg_' + id);
+                    tx.objectStore('data').delete('genimg_prompt_' + id);
                     tx.oncomplete = function() { if (typeof _invalidateIdbSizeCache === 'function') _invalidateIdbSizeCache(); resolve(); };
                     tx.onerror = function() { resolve(); };
                 } catch (e) { resolve(); }
@@ -16071,8 +16086,10 @@ body {
                 while (isGap(b.previousElementSibling)) b.previousElementSibling.remove();
                 while (isGap(b.nextElementSibling)) b.nextElementSibling.remove(); });
         }
-        function _drawOpenBig(img, url) { img.onclick = function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); var st = img.closest('.cds');
-            genImgLightbox(url, st ? [].slice.call(st.querySelectorAll('img.chat-gen-img')).map(function (x) { return x.src; }).filter(function (u) { return u && !/^about:|^$/.test(u) && u !== location.href; }) : null); }; }
+        function _drawOpenBig(img, url) { img.onclick = async function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); var st = img.closest('.cds');
+            var images = st ? [].slice.call(st.querySelectorAll('img.chat-gen-img')).filter(function(x) { return x.src && !/^about:|^$/.test(x.src) && x.src !== location.href; }) : [img];
+            var prompts = await Promise.all(images.map(async function(x) { return await genImgPromptGet(x.getAttribute('data-drawimg') || x.getAttribute('data-genimg')) || (/^(生成的插图|插图)$/.test(x.alt) ? '' : x.alt) || ''; }));
+            genImgLightbox(url, images.map(function(x) { return x.src; }), prompts); }; }
         var _drawBusy = {}, _drawTried = {};
         function chatDrawRun(wrap, prompt, auto) {
             if (wrap.hasAttribute('data-wordpic')) return translateWordRun(wrap, prompt);
@@ -16082,11 +16099,12 @@ body {
             if (!cfg) { if (ph) ph.textContent = '🎨 没选聊天画图模型（设置 → 画图）'; return; }
             if (auto && _drawTried[id]) return;
             _drawBusy[id] = 1; _drawTried[id] = 1; if (ph) { ph.textContent = '🎨 正在画…'; ph.onclick = null; }
+            var fullPrompt = chatDrawFullPrompt(prompt);
             fetch(cfg.baseUrl + '/images/generations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.apiKey },
-                body: JSON.stringify({ model: cfg.model, prompt: wrap.hasAttribute('data-wordpic') ? prompt : chatDrawFullPrompt(prompt), n: 1, size: genImageSize() }) })
+                body: JSON.stringify({ model: cfg.model, prompt: fullPrompt, n: 1, size: genImageSize() }) })
                 .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 80)); var d = (JSON.parse(t).data || [])[0] || {};
                     if (d.b64_json) return 'data:image/png;base64,' + d.b64_json; if (d.url) return _genUrlToDataURL(d.url); throw new Error('没给图'); }); })
-                .then(function (url) { return genImgPut(id, url).then(function () { return url; }); })
+                .then(function (url) { return genImgPut(id, url, fullPrompt).then(function () { return url; }); })
                 .then(function (url) { document.querySelectorAll('.chat-draw[data-draw="' + id + '"]').forEach(function (w) { var im = w.querySelector('img'), p2 = w.querySelector('.chat-draw-ph');
                     im.src = url; im.style.display = ''; _drawOpenBig(im, url); if (p2) p2.remove(); }); })
                 .catch(function (e) { document.querySelectorAll('.chat-draw[data-draw="' + id + '"] .chat-draw-ph').forEach(function (p2) {
@@ -16115,7 +16133,7 @@ body {
                         var ph = img.parentNode ? img.parentNode.querySelector('.chat-gen-ph') : null;
                         if (dataURL) {
                             img.src = dataURL; img.style.display = '';
-                            img.onclick = function () { genImgLightbox(dataURL); };
+                            _drawOpenBig(img, dataURL);
                             if (ph) ph.remove();
                         } else if (ph) {
                             ph.textContent = '🎨 此图仅存于生成它的设备';
@@ -16991,7 +17009,7 @@ body {
 
         // 生图大图查看
         // list：同一摞的几张图（2026-10-07 她：「点图片后可以左右切」）。没给就跟以前一样只看一张
-        function genImgLightbox(dataURL, list) {
+        function genImgLightbox(dataURL, list, prompts) {
             var mask = document.createElement('div');
             mask.className = 'gen-lightbox-mask';
             var img = document.createElement('img');
@@ -17013,6 +17031,19 @@ body {
             };
             mask.appendChild(save);
             list = list && list.length > 1 ? list : null;
+            // 11-17 Codex：提示词默认折叠，大图不缩小，换图时更新文字。
+            prompts = prompts || []; var promptOpen = false;
+            var promptBtn = document.createElement('button'), promptBox = document.createElement('div'), promptText = document.createElement('div');
+            promptBtn.type = 'button'; promptBtn.className = 'gen-lightbox-prompt-toggle'; promptBtn.setAttribute('aria-expanded', 'false');
+            promptBox.className = 'gen-lightbox-prompt'; promptBox.hidden = true;
+            var promptTitle = document.createElement('b'); promptTitle.textContent = '提示词'; promptBox.append(promptTitle, promptText);
+            function paintPrompt() { var at = list ? Math.max(0, list.indexOf(img.src)) : 0, text = prompts[at] || '';
+                promptText.textContent = text; promptText.scrollTop = 0; promptBtn.hidden = !text; promptBox.hidden = !text || !promptOpen;
+                promptBtn.textContent = promptOpen ? '收起提示词 −' : '提示词 ＋'; promptBtn.setAttribute('aria-expanded', String(promptOpen && !!text)); }
+            promptBtn.onclick = function(e) { e.stopPropagation(); promptOpen = !promptOpen; paintPrompt(); };
+            promptBox.addEventListener('click', function(e) { e.stopPropagation(); });
+            [promptBtn, promptBox].forEach(function(el) { ['touchstart','touchmove','touchend'].forEach(function(type) { el.addEventListener(type, function(e) { e.stopPropagation(); }, {passive:true}); }); });
+            mask.append(promptBtn, promptBox); paintPrompt();
             function close() { mask.remove(); document.removeEventListener('keydown', onKey); }
             function onKey(e) { if (e.key === 'Escape') close(); else if (list && e.key === 'ArrowLeft') go(-1); else if (list && e.key === 'ArrowRight') go(1); }
             document.addEventListener('keydown', onKey);
@@ -17027,7 +17058,7 @@ body {
                 L.className = 'gen-lightbox-arr l'; R.className = 'gen-lightbox-arr r'; L.textContent = '‹'; R.textContent = '›';
                 L.onclick = function (e) { e.stopPropagation(); go(-1); }; R.onclick = function (e) { e.stopPropagation(); go(1); };
                 mask.appendChild(L); mask.appendChild(R);
-                var paint = function () { cnt.textContent = (i + 1) + ' / ' + n; L.hidden = i === 0; R.hidden = i === n - 1; };
+                var paint = function () { cnt.textContent = (i + 1) + ' / ' + n; L.hidden = i === 0; R.hidden = i === n - 1; paintPrompt(); };
                 // 换图：旧的往划的方向滑出去，新的从另一边进来
                 var go = function (d) {
                     var j = i + d;
@@ -17108,7 +17139,7 @@ body {
             try {
                 var dataURL = await aiGenerateImage({ prompt: prompt });
                 var id = 'gi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-                await genImgPut(id, dataURL);
+                await genImgPut(id, dataURL, prompt);
                 chatInsertGenImage(id, caption, prompt);
                 showToast('🎨 生图完成');
             } catch (e) {
@@ -18775,7 +18806,7 @@ body {
             if (_gm && _gm.genImage) {
                 bubble.classList.add('chat-gen-bubble');
                 var _cap = _gm.caption ? '<div class="chat-gen-cap">' + esc(_gm.caption) + '</div>' : '';
-                bubble.innerHTML = '<div class="chat-gen-wrap"><img class="chat-gen-img" data-genimg="' + _gm.imgId + '" alt="生成的插图" style="display:none"><div class="chat-gen-ph">🎨 生成中…</div><button class="chat-gen-del" title="删除这张图">✕</button></div>' + _cap;
+                bubble.innerHTML = '<div class="chat-gen-wrap"><img class="chat-gen-img" data-genimg="' + _gm.imgId + '" alt="' + esc(_gm.prompt || '') + '" style="display:none"><div class="chat-gen-ph">🎨 生成中…</div><button class="chat-gen-del" title="删除这张图">✕</button></div>' + _cap;
                 var _delBtn = bubble.querySelector('.chat-gen-del');
                 if (_delBtn && typeof msgIdx === 'number') _delBtn.onclick = function (e) { e.stopPropagation(); if (confirm('删除这张图？')) chatSheetDelete(msgIdx); };
                 if (typeof genImgHydrate === 'function') genImgHydrate(bubble);
@@ -40247,7 +40278,7 @@ body {
                     status('正在画 · 已等 ' + Math.floor((Date.now() - started) / 1000) + ' 秒 · 自有网关 2.6');
                 }
                 if (job.state !== 'done') throw new Error(job.error || '没画成，请重试');
-                var url = await translateWordImage(id, false); await genImgPut(id, url);
+                var url = await translateWordImage(id, false); await genImgPut(id, url, prompt);
                 localStorage.setItem('tw_cloud_' + id, '1');
                 document.querySelectorAll('.chat-draw[data-draw="' + id + '"]').forEach(function(w) { var im = w.querySelector('img'); im.src=url; im.style.display=''; _drawOpenBig(im,url); var ph=w.querySelector('.chat-draw-ph'); if(ph) ph.remove(); });
             } catch(e) { status('没画成：' + e.message + '，点这里重试', true); }
