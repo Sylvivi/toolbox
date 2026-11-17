@@ -16010,9 +16010,12 @@ body {
         if (onChange) onChange(cur);
       })();
     }
-    var sx = null, sy = 0, drag = false, swiped = false, lx = 0, lt = 0, v = 0;
+    var sx = null, sy = 0, drag = false, swiped = false, lx = 0, lt = 0, v = 0, mouse = false;
     function prog(dx, D) { return Math.min(1, Math.abs(dx) / Math.max(120, D || 240)); }
-    el.addEventListener('pointerdown', function (e) { if (el.classList.contains('open')) { sx = null; return; } sx = lx = e.clientX; sy = e.clientY; lt = e.timeStamp; v = 0; drag = false; swiped = false; try { el.setPointerCapture(e.pointerId); } catch (_) {} });
+    // 11-17 Codex：鼠标按卡片宽度拖动，不让浏览器原生拖图打断。
+    el.addEventListener('dragstart', function (e) { if (!el.classList.contains('open')) e.preventDefault(); });
+    function distance(dx) { return mouse ? el.offsetWidth : dx < 0 ? sx : innerWidth - sx; }
+    el.addEventListener('pointerdown', function (e) { if (e.isPrimary === false || e.button !== 0) return; mouse = e.pointerType === 'mouse'; if (el.classList.contains('open')) { sx = null; return; } sx = lx = e.clientX; sy = e.clientY; lt = e.timeStamp; v = 0; drag = false; swiped = false; try { el.setPointerCapture(e.pointerId); } catch (_) {} });
     el.addEventListener('pointermove', function (e) {
       if (sx === null) return; var dx = e.clientX - sx, dy = e.clientY - sy;
       if (e.timeStamp > lt) v = 0.7 * (e.clientX - lx) / (e.timeStamp - lt) + 0.3 * v; lx = e.clientX; lt = e.timeStamp;
@@ -16020,10 +16023,10 @@ body {
       if (!drag) return; e.preventDefault(); e.stopPropagation();
       if (anim) { cancelAnimationFrame(anim); anim = null; if (animDir) settle(); }
       // 行程分母＝手指起点到往那边去的屏幕边，左右一样沉
-      scrub(dx < 0 ? -1 : 1, prog(dx, dx < 0 ? sx : innerWidth - sx));
+      scrub(dx < 0 ? -1 : 1, prog(dx, distance(dx)));
     });
     function up(e) {
-      if (sx === null) return; var dx = e.clientX - sx, D = dx < 0 ? sx : innerWidth - sx; sx = null;
+      if (sx === null) return; var dx = e.clientX - sx, D = distance(dx); sx = null;
       if (!drag) return; drag = false; swiped = true;
       var dir = dx < 0 ? -1 : 1, p = prog(dx, D), can = dir < 0 ? cur < n - 1 : cur > 0;
       if (can && (p > 0.5 || (Math.abs(v) > 0.4 && (v < 0) === (dx < 0) && p > 0.04))) return finish(dir, p);
