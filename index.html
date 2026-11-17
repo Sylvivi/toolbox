@@ -17152,8 +17152,15 @@ body {
             save.onclick = async function(e) {
                 e.stopPropagation(); if(save.disabled)return; save.disabled=true;
                 try {
-                    var r=await fetch(img.src); if(!r.ok)throw new Error('图片读取失败'); var blob=await r.blob();
-                    var ext={'image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'}[blob.type]||'png';
+                    /* 2026-11-17 她：「webp 会有啥影响吗，做头像之类的」→ 有的网站、App 换头像只认 JPG/PNG。
+                       下载一律存 PNG（GIF 动图照原样）；手上还是缩略图（原图没到）就先取原图再存，别存成糊的小图。 */
+                    var src=img.src, thumbCard=[].slice.call(document.querySelectorAll('img.chat-gen-img[data-thumb="1"]')).filter(function(x){return x.src===src;})[0];
+                    if(thumbCard){ var w0=thumbCard.closest('.chat-draw'), gid0=thumbCard.getAttribute('data-drawimg')||thumbCard.getAttribute('data-genimg')||(w0&&w0.getAttribute('data-draw')); var full0=gid0&&await genImgGet(gid0); if(full0){ src=full0; img.src=full0; } }
+                    var r=await fetch(src); if(!r.ok)throw new Error('图片读取失败'); var blob=await r.blob();
+                    if(blob.type!=='image/png'&&blob.type!=='image/gif'){ var bmp=await new Promise(function(res,rej){var im=new Image();im.onload=function(){res(im);};im.onerror=function(){rej(new Error('图片转换失败'));};im.src=src;});
+                        var cv=document.createElement('canvas');cv.width=bmp.naturalWidth;cv.height=bmp.naturalHeight;cv.getContext('2d').drawImage(bmp,0,0);
+                        blob=await new Promise(function(res){cv.toBlob(function(bb){res(bb||blob);},'image/png');}); }
+                    var ext={'image/gif':'gif'}[blob.type]||'png';
                     var url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download='配图-'+Date.now()+'.'+ext;
                     document.body.appendChild(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(url);},60000);
                 } catch(err) { showToast('下载失败：'+err.message); }
