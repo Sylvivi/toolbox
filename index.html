@@ -6110,6 +6110,8 @@ body {
                         <button class="btn-cancel" onclick="bkSyncPushAll()" style="flex:none;padding:7px 16px">全部上传</button>
                         <span id="booksSyncStatus" style="font-size:12px;color:var(--text-muted)"></span>
                     </div>
+                    <!-- 2026-11-17：聊天图后台补传进度，有没传完的才显示（genImgSyncNote） -->
+                    <div id="genImgSyncStatus" style="display:none;font-size:12px;color:var(--text-muted);margin-top:6px"></div>
                 </div>
 
                 <!-- 慢活通知（2026-09-16）：存小红书这类要在服务器上跑一阵的活，跑完叫她一声。
@@ -7631,7 +7633,7 @@ body {
         /* 小图先走缩略图（2026-11-17 岚）。她：「图片同步起来有点慢」——实测服务器上聊天原图平均 2MB 多（PNG），
            新设备打开一段对话二十张图就要从美国拉四十多 MB；服务器早给每张存了 400 像素的 webp 缩略图（几十 KB），小卡片却直接取原图。
            → 本机有原图照旧用原图；没有就先取缩略图（存 genimg_th_<id>，跟原图分开，别当原图再传回去），点开看大图时才取原图（_drawOpenBig）。 */
-        function genImgShow(id) {
+        function genImgShow(id, onNet) {   // onNet：要去云端取的时候先叫一声，卡片上好写「正在从云端取图…」
             return new Promise(function(resolve) {
                 if (!_idb) { resolve(null); return; }
                 try {
@@ -7642,6 +7644,7 @@ body {
                         var r2 = _idb.transaction('data', 'readonly').objectStore('data').get('genimg_th_' + id);
                         r2.onsuccess = function() {
                             if (r2.result) { resolve({ url: r2.result, thumb: true }); return; }
+                            if (onNet) try { onNet(); } catch (e) {}
                             translateWordImage(id, true).then(function(url) { try { _idb.transaction('data', 'readwrite').objectStore('data').put(url, 'genimg_th_' + id); } catch (e) {} localStorage.setItem('tw_cloud_' + id, '1'); resolve({ url: url, thumb: true }); })
                                 .catch(function() { genImgGet(id).then(function(u) { resolve(u ? { url: u, thumb: false } : null); }); });
                         };
@@ -7662,10 +7665,42 @@ body {
                 } catch(e) { resolve(''); }
             });
         }
-        function genImgCloudUpload(id, url, fallback) {
-            if (!/^gi_/.test(id) || /^gi_w_/.test(id) || !bkSyncCfg()) return;
-            genImgPromptGet(id, true).then(function(prompt) { translateWordUpload(id, '聊天配图', url, prompt || (/^(生成的插图|插图)$/.test(fallback) ? '' : fallback) || '', 'chat'); });
+        /* 上传前转高画质 WebP（2026-11-17 她点头）：聊天原图是 PNG，一张 2MB 多，转成文字再传又大三分之一，两头都慢。
+           画图那台本机留原来的 PNG；传上云的、别的设备拿到的是这份 WebP（0.92，肉眼看不出差别，约五分之一大小）。浏览器不会出 WebP 的退到 JPEG；转完反而更大就照传原图。 */
+        function genImgSmall(url) {
+            return new Promise(function(resolve) {
+                if (!/^data:image\/png/.test(url)) { resolve(url); return; }
+                var im = new Image();
+                im.onload = function() { try { var c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0);
+                    var out = c.toDataURL('image/webp', 0.92); if (!/^data:image\/webp/.test(out)) out = c.toDataURL('image/jpeg', 0.92);
+                    resolve(out.length < url.length ? out : url); } catch (e) { resolve(url); } };
+                im.onerror = function() { resolve(url); }; im.src = url;
+            });
         }
+        function genImgCloudUpload(id, url, fallback) {
+            if (!/^gi_/.test(id) || /^gi_w_/.test(id) || !bkSyncCfg() || localStorage.getItem('tw_cloud_' + id)) return Promise.resolve();
+            return genImgPromptGet(id, true).then(function(prompt) { return genImgSmall(url).then(function(small) { return translateWordUpload(id, '聊天配图', small, prompt || (/^(生成的插图|插图)$/.test(fallback) ? '' : fallback) || '', 'chat'); }); });
+        }
+        /* 后台补传（2026-11-17）：原来只在画图那一下、或者在原设备点开那段对话时才传，网一断就一直没上去。
+           → 打开工具箱半分钟后、之后每十分钟，把本机还没传上去的聊天图一张张补传（一次一张，不抢带宽）；设置里书库同步那行下面有没传完的才显示一行小字。 */
+        var _giBackfillRun = false;
+        function genImgSyncNote(n) { var el = document.getElementById('genImgSyncStatus'); if (!el) return; el.textContent = n ? '聊天图还有 ' + n + ' 张没传上去，正在后台补传' : ''; el.style.display = n ? '' : 'none'; }
+        function genImgBackfill() {
+            if (_giBackfillRun || !_idb || !bkSyncCfg() || document.hidden || navigator.onLine === false) return;
+            var req; try { req = _idb.transaction('data', 'readonly').objectStore('data').getAllKeys(); } catch (e) { return; }
+            req.onsuccess = async function() {
+                var ids = (req.result || []).map(String).filter(function(k) { return /^genimg_gi_/.test(k) && !/^genimg_gi_w_/.test(k); }).map(function(k) { return k.slice(7); })
+                    .filter(function(id) { return !localStorage.getItem('tw_cloud_' + id); });
+                if (!ids.length) { genImgSyncNote(0); return; }
+                _giBackfillRun = true; var left = ids.length; genImgSyncNote(left);
+                try { for (var i = 0; i < ids.length; i++) { if (document.hidden) break;
+                    var url = await new Promise(function(res) { var r2 = _idb.transaction('data', 'readonly').objectStore('data').get('genimg_' + ids[i]); r2.onsuccess = function() { res(r2.result); }; r2.onerror = function() { res(null); }; });
+                    if (url) await genImgCloudUpload(ids[i], url, '');
+                    if (localStorage.getItem('tw_cloud_' + ids[i])) left--; genImgSyncNote(left); } }
+                finally { _giBackfillRun = false; }
+            };
+        }
+        setTimeout(genImgBackfill, 30000); setInterval(genImgBackfill, 10 * 60000);
         function genImgDel(id) {
             return new Promise(function(resolve) {
                 if (!_idb) { resolve(); return; }
@@ -16200,7 +16235,8 @@ body {
         function chatDrawHydrate(root, auto) {   // 先找本机存过的图；没有：最新那条自动画，别的显示「点这里画出来」
             var ws = root.querySelectorAll('.chat-draw'); if (!ws.length) return;
             ws.forEach(function (w) { var id = w.getAttribute('data-draw'), img = w.querySelector('img'), ph = w.querySelector('.chat-draw-ph'), prompt = img.getAttribute('alt') || '';
-                genImgShow(id).then(function (r) { var url = r && r.url;
+                // 2026-11-17 她：「点开另一台设备，图慢慢同步过来，可我不知道它有没有在同步」→ 要去云端取的卡片先写「正在从云端取图…」，取不到才换成重试图标
+                genImgShow(id, function () { if (ph && !_drawBusy[id]) { ph.onclick = null; ph.textContent = '正在从云端取图…'; } }).then(function (r) { var url = r && r.url;
                     if (url) { if (!r.thumb) genImgCloudUpload(id, url, prompt); else img.setAttribute('data-thumb', '1'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
                     if (auto) chatDrawRun(w, prompt, true);
                     else if (ph && !_drawBusy[id]) { ph.onclick = null; chatDrawMissing(w, ph, prompt); }
@@ -16215,7 +16251,7 @@ body {
                     if (img.getAttribute('data-loaded')) return;
                     img.setAttribute('data-loaded', '1');
                     var id = img.getAttribute('data-genimg');
-                    genImgShow(id).then(function (r) { var dataURL = r && r.url;
+                    genImgShow(id, function () { var p0 = img.parentNode ? img.parentNode.querySelector('.chat-gen-ph') : null; if (p0) p0.textContent = '正在从云端取图…'; }).then(function (r) { var dataURL = r && r.url;
                         var ph = img.parentNode ? img.parentNode.querySelector('.chat-gen-ph') : null;
                         if (dataURL) {
                             img.src = dataURL; img.style.display = '';
@@ -40349,7 +40385,7 @@ body {
             _wordCloudActive++;
             try {
                 await translateWordApi('/put', {id:id, word:word, data:url, prompt:prompt, kind:kind}); localStorage.setItem(key, '1');
-            } catch(e) { /* 下次打开原文再补传。 */ }
+            } catch(e) { if (/已保存|已删除|不会重新上传/.test(e && e.message || '')) localStorage.setItem(key, '1'); /* 服务器上已经有这张（转 WebP 后编号对不上原 PNG 会报已保存）或删了：算传过；别的失败等后台补传 */ }
             finally { delete _wordCloudBusy[id]; _wordCloudActive--; if (_wordCloudWait.length) _wordCloudWait.shift()(); }
         }
         async function translateWordRun(wrap, prompt) {
