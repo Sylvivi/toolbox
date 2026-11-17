@@ -7599,7 +7599,7 @@ body {
         });
 
         /* ===== 生图本机图库（IndexedDB，不进 _idbCache，按需异步存取）=====
-         * 生成的图片体积大、又「只存本机不同步」，所以不走 idbGet/idbSet 那套固定键缓存，
+         * 图片字节留本机并按需传网盘，不进对话同步包，所以不走 idbGet/idbSet 那套固定键缓存，
          * 改用动态键 genimg_<id> 直接读写同一个 'data' 对象库，渲染时才按需取，避免把大图全塞进内存。*/
         function genImgPut(id, dataURL, prompt) {
             return new Promise(function(resolve, reject) {
@@ -7608,7 +7608,7 @@ body {
                     var tx = _idb.transaction('data', 'readwrite');
                     tx.objectStore('data').put(dataURL, 'genimg_' + id);
                     if (typeof prompt === 'string') tx.objectStore('data').put(prompt, 'genimg_prompt_' + id);
-                    tx.oncomplete = function() { if (typeof _invalidateIdbSizeCache === 'function') _invalidateIdbSizeCache(); resolve(); };
+                    tx.oncomplete = function() { if (typeof _invalidateIdbSizeCache === 'function') _invalidateIdbSizeCache(); genImgCloudUpload(id, dataURL, prompt); resolve(); };
                     tx.onerror = function() { reject(tx.error || new Error('写入失败')); };
                     tx.onabort = function() { reject(tx.error || new Error('写入中止')); };
                 } catch (e) { reject(e); }
@@ -7621,20 +7621,27 @@ body {
                     var tx = _idb.transaction('data', 'readonly');
                     var req = tx.objectStore('data').get('genimg_' + id);
                     req.onsuccess = function() {
-                        if (req.result || !/^gi_w_/.test(id) || typeof translateWordImage !== 'function' || !bkSyncCfg()) { resolve(req.result); return; }
-                        translateWordImage(id, false).then(resolve).catch(function() { resolve(undefined); });
+                        if (req.result || !/^gi_/.test(id) || typeof translateWordImage !== 'function' || !bkSyncCfg()) { resolve(req.result); return; }
+                        translateWordImage(id, false).then(function(url) { localStorage.setItem('tw_cloud_' + id, '1'); genImgPut(id, url).catch(function() {}); resolve(url); }).catch(function() { resolve(undefined); });
                     };
                     req.onerror = function() { resolve(undefined); };
                 } catch (e) { resolve(undefined); }
             });
         }
-        function genImgPromptGet(id) {
+        function genImgPromptGet(id, localOnly) {
             return new Promise(function(resolve) {
                 if (!_idb || !id) { resolve(''); return; }
                 try { var req = _idb.transaction('data', 'readonly').objectStore('data').get('genimg_prompt_' + id);
-                    req.onsuccess = function() { resolve(req.result || ''); }; req.onerror = function() { resolve(''); };
+                    req.onsuccess = function() {
+                        if (req.result || localOnly || !bkSyncCfg() || !/^gi_/.test(id)) { resolve(req.result || ''); return; }
+                        translateWordApi('/meta?id=' + encodeURIComponent(id)).then(function(meta) { if (meta.prompt) _idb.transaction('data', 'readwrite').objectStore('data').put(meta.prompt, 'genimg_prompt_' + id); resolve(meta.prompt || ''); }).catch(function() { resolve(''); });
+                    }; req.onerror = function() { resolve(''); };
                 } catch(e) { resolve(''); }
             });
+        }
+        function genImgCloudUpload(id, url, fallback) {
+            if (!/^gi_/.test(id) || /^gi_w_/.test(id) || !bkSyncCfg()) return;
+            genImgPromptGet(id, true).then(function(prompt) { translateWordUpload(id, '聊天配图', url, prompt || (/^(生成的插图|插图)$/.test(fallback) ? '' : fallback) || '', 'chat'); });
         }
         function genImgDel(id) {
             return new Promise(function(resolve) {
@@ -13249,6 +13256,7 @@ body {
                 bookOpenedTs: rbOpenedTs(),
                 favModels: (function () { try { return JSON.parse(localStorage.getItem('chat_fav_models') || '[]'); } catch (e) { return []; } })(),
                 favModelsTs: localStorage.getItem('chat_fav_models_ts') || '',
+                drawSettings: drawSettingsSnapshot(),
                 modelPrices: (function () { try { return JSON.parse(localStorage.getItem('toolbox_model_prices') || '{}'); } catch (e) { return {}; } })(),
                 modelPricesTs: localStorage.getItem('toolbox_model_prices_ts') || '',
                 presets: (function () { try { return JSON.parse(localStorage.getItem('chat_sp_presets') || '[]'); } catch (e) { return []; } })(),
@@ -13656,6 +13664,7 @@ body {
                 // fonts: 字体库 + 五个位置选择，按时间戳护栏覆盖（云端更新才覆盖，含当前选中的字体）
                 readingApplyFontSync(manifest);
                 readingApplyBgSync(manifest);
+                drawSettingsApply(manifest.drawSettings);
 
                 // 阅读进度：逐本书按时间戳取较新的（两台设备读不同的书不会互相覆盖）
                 if (manifest.readerPos) {
@@ -14359,6 +14368,7 @@ body {
                 if (manifest.modelPrices) { try { localStorage.setItem('toolbox_model_prices', JSON.stringify(manifest.modelPrices)); localStorage.setItem('toolbox_model_prices_ts', manifest.modelPricesTs || new Date().toISOString()); } catch (e) {} }
                 if (manifest.presets) { try { localStorage.setItem('chat_sp_presets', JSON.stringify(manifest.presets)); localStorage.setItem('chat_sp_presets_ts', manifest.presetsTs || new Date().toISOString()); if (typeof chatRenderSpPresets === 'function') chatRenderSpPresets(); } catch (e) {} }
                 readingApplyFontSync(manifest); // 字体库+五个位置选择，带时间戳护栏（修复开机被云端旧值冲掉的问题）
+                drawSettingsApply(manifest.drawSettings, true);
                 readingApplyBgSync(manifest, true);   // 阅读底图列表 + 每张的边距。⚠️true＝强制：这条路是「以云端为准」
                 if (manifest.readerPos) { try { localStorage.setItem('reader_pos', JSON.stringify(manifest.readerPos)); } catch (e) {} }
                 if (manifest.readerQA) { try { rdLsSet('reader_qa', JSON.stringify(manifest.readerQA)); } catch (e) {} }
@@ -15878,6 +15888,7 @@ body {
             str = (str || '').trim(); if (!str) return;
             if (bookId) { var m = _genStyleBookMap(); m[bookId] = str; try { localStorage.setItem('gen_style_book', JSON.stringify(m)); } catch (e) {} }
             else { try { localStorage.setItem('gen_style_default', str); } catch (e) {} }
+            drawSettingsTouch(bookId ? 'gen_style_book' : 'gen_style_default');
         }
         function genStyleTag(styleStr) {
             for (var i = 0; i < GEN_STYLE_PRESETS.length; i++) { if (GEN_STYLE_PRESETS[i].name === styleStr) return GEN_STYLE_PRESETS[i].tag; }
@@ -15957,7 +15968,27 @@ body {
         var DRAW_POS_DEF = '这是一张用手机随手拍下来的真实照片，不是CG、不是渲染图、不是精修图。皮肤是真实的皮肤：干净细腻、有自然的光泽和质感，不是磨皮也不是塑料感。光线就是当时环境里的自然光，构图随手、不刻意。';
         var DRAW_NEG_DEF = 'CGI, 3D render, anime, illustration, airbrushed skin, plastic skin, oversaturated, watermark, text, distorted anatomy, extra limbs, extra fingers, unrealistic body proportions';
         function chatDrawTxt(k) { var v = localStorage.getItem('chat_draw_' + k); return v == null ? (k === 'pos' ? DRAW_POS_DEF : DRAW_NEG_DEF) : v; }
-        function chatDrawSaveTxt(k, v) { try { if (v == null) localStorage.removeItem('chat_draw_' + k); else localStorage.setItem('chat_draw_' + k, v); } catch (e) {} }
+        var DRAW_SYNC_KEYS = ['chat_draw_model', 'chat_draw_pos', 'chat_draw_neg', 'gen_style_default', 'gen_style_book', 'gen_image_size'];
+        function drawSettingsSnapshot() {
+            var values = {}, any = false;
+            DRAW_SYNC_KEYS.forEach(function(k) { var value = localStorage.getItem(k); if (value !== null) any = true;
+                if (k === 'chat_draw_model' && value) { try { var cfg = JSON.parse(value), ref = {}; ['model','url','providerId','providerName'].forEach(function(f) { if (cfg[f] !== undefined) ref[f] = cfg[f]; }); value = JSON.stringify(ref); } catch(e) { value = null; } }
+                values[k] = value;
+            });
+            var ts = localStorage.getItem('chat_draw_settings_ts') || '';
+            return ts || any ? {ts:ts || '1970-01-01T00:00:00.001Z', values:values} : null;
+        }
+        function drawSettingsTouch(key) {
+            if (DRAW_SYNC_KEYS.indexOf(key) < 0) return;
+            localStorage.setItem('chat_draw_settings_ts', new Date().toISOString()); syncPushData();
+        }
+        function drawSettingsApply(data, force) {
+            if (!data || !data.values || !data.ts) return;
+            var local = drawSettingsSnapshot(); if (!force && local && data.ts <= local.ts) return;
+            DRAW_SYNC_KEYS.forEach(function(k) { if (!(k in data.values)) return; var value = data.values[k]; if (value === null) localStorage.removeItem(k); else localStorage.setItem(k, value); });
+            localStorage.setItem('chat_draw_settings_ts', data.ts); chatDrawFillTxt(); presetRenderPickers();
+        }
+        function chatDrawSaveTxt(k, v) { try { if (v == null) localStorage.removeItem('chat_draw_' + k); else localStorage.setItem('chat_draw_' + k, v); drawSettingsTouch('chat_draw_' + k); } catch (e) {} }
         function chatDrawFillTxt() { var a = document.getElementById('chatDrawPos'), b = document.getElementById('chatDrawNeg'); if (a) a.value = chatDrawTxt('pos'); if (b) b.value = chatDrawTxt('neg'); }
         function chatDrawFullPrompt(desc) {
             var art = /插画|手绘|示意图|漫画|海报|卡通|简笔|水彩|油画|线稿|图解|信息图|设计图|illustration|sketch|cartoon|diagram|poster/i.test(desc);
@@ -16115,9 +16146,9 @@ body {
             var ws = root.querySelectorAll('.chat-draw'); if (!ws.length) return;
             ws.forEach(function (w) { var id = w.getAttribute('data-draw'), img = w.querySelector('img'), ph = w.querySelector('.chat-draw-ph'), prompt = img.getAttribute('alt') || '';
                 genImgGet(id).then(function (url) {
-                    if (url) { img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
+                    if (url) { genImgCloudUpload(id, url, prompt); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
                     if (auto) chatDrawRun(w, prompt, true);
-                    else if (ph && !_drawBusy[id]) { ph.textContent = '🎨 点这里画出来：' + prompt.slice(0, 30) + (prompt.length > 30 ? '…' : ''); ph.style.cursor = 'pointer'; ph.onclick = function () { chatDrawRun(w, prompt, false); }; }
+                    else if (ph && !_drawBusy[id]) { ph.textContent = '原图暂未同步，点这里重新加载；旧图需在原设备打开对话补传'; ph.style.cursor = 'pointer'; ph.onclick = function () { chatDrawHydrate(w.parentNode, false); }; }
                 }); });
         }
         // 把容器里所有 <img data-genimg> 从本机 IDB 异步加载出来（共读内联图、重渲后都用它水合）
@@ -16133,10 +16164,10 @@ body {
                         var ph = img.parentNode ? img.parentNode.querySelector('.chat-gen-ph') : null;
                         if (dataURL) {
                             img.src = dataURL; img.style.display = '';
-                            _drawOpenBig(img, dataURL);
+                            genImgCloudUpload(id, dataURL, img.alt); _drawOpenBig(img, dataURL);
                             if (ph) ph.remove();
                         } else if (ph) {
-                            ph.textContent = '🎨 此图仅存于生成它的设备';
+                            ph.textContent = '原图暂未同步，点这里重新加载；旧图需在原设备打开对话补传'; ph.onclick = function() { img.removeAttribute('data-loaded'); genImgHydrate(img.parentNode); };
                             ph.classList.add('chat-gen-ph-missing');
                         }
                     });
@@ -18912,7 +18943,7 @@ body {
                     // 聊天画图（2026-10-06）：[画图:…] 换成图；文字本身不改（上下文里还是这段字）
                     var _dx = chatDrawExtract(text, msgIdx), _dh = renderText(_dx.text);
                     _dh = chatDrawPlace(_dh, _dx.items);
-                    h += _dh; var _drawAuto = !!isLastAi;
+                    h += _dh; var _drawAuto = false; // 旧消息先取云端原图，不自动重新生成
                 } else if (role === 'ai' && text && typeof text === 'string' && text.indexOf('</') >= 0 && DOC_OP_RE.test(text)) {
                     DOC_OP_RE.lastIndex = 0;   // 11-01 岚：AI 提的文档修改 → 正文藏标签、底下出小卡片
                     var _ox = chatDocOpsExtract(text);
@@ -40253,16 +40284,18 @@ body {
             var blob = await translateWordApi('/image?id=' + encodeURIComponent(id) + (small ? '&thumb=1' : ''), null, true);
             return await new Promise(function(resolve,reject) { var f = new FileReader(); f.onload = function() { resolve(f.result); }; f.onerror = reject; f.readAsDataURL(blob); });
         }
-        var _wordCloudBusy = {};
-        async function translateWordUpload(id, word, url) {
-            if (_wordCloudBusy[id]) return;
+        var _wordCloudBusy = {}, _wordCloudActive = 0, _wordCloudWait = [];
+        async function translateWordUpload(id, word, url, prompt, kind) {
+            if (_wordCloudBusy[id] || !bkSyncCfg()) return;
             var key = 'tw_cloud_' + id;
             if (localStorage.getItem(key)) return;
             _wordCloudBusy[id] = true;
+            while (_wordCloudActive >= 2) await new Promise(function(resolve) { _wordCloudWait.push(resolve); });
+            _wordCloudActive++;
             try {
-                await translateWordApi('/put', {id:id, word:word, data:url}); localStorage.setItem(key, '1');
+                await translateWordApi('/put', {id:id, word:word, data:url, prompt:prompt, kind:kind}); localStorage.setItem(key, '1');
             } catch(e) { /* 下次打开原文再补传。 */ }
-            finally { delete _wordCloudBusy[id]; }
+            finally { delete _wordCloudBusy[id]; _wordCloudActive--; if (_wordCloudWait.length) _wordCloudWait.shift()(); }
         }
         async function translateWordRun(wrap, prompt) {
             var id = wrap.dataset.draw, word = wrap.getAttribute('data-wordpic');
@@ -40674,15 +40707,15 @@ body {
         // 共读点评 / 共读提问 专用模型（通用核心，存收藏里的某个模型，留空=跟随当前选中模型）
         function _chatGetModelCfg(storeKey) { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } }
         function _chatSaveModelCfg(storeKey, val) {
-            if (!val) { localStorage.removeItem(storeKey); return; }
+            if (!val) { localStorage.removeItem(storeKey); drawSettingsTouch(storeKey); return; }
             for (var i = 0; i < chatFavModels.length; i++) {
                 var f = chatFavModels[i];
                 if (f.model + '||' + (f.url || '') === val) {
                     localStorage.setItem(storeKey, JSON.stringify({ model: f.model, url: f.url, providerId: f.providerId, providerName: f.providerName }));
-                    return;
+                    drawSettingsTouch(storeKey); return;
                 }
             }
-            localStorage.removeItem(storeKey);
+            localStorage.removeItem(storeKey); drawSettingsTouch(storeKey);
         }
         function _chatResolveModelCfg(cfg) {
             if (!cfg || !cfg.model) return null;
