@@ -18880,6 +18880,7 @@ body {
         // 其余调用（编辑/重生成/截断等）保持全量渲染，行为不变。
         function chatRenderAllMessages(windowed) {
             if (Date.now() < _rdDiagUntil) rdDiag('rerender', { w: !!windowed, conv: chatCurrentConvId });
+            setTimeout(function () { chatFixHeic().catch(function () {}); }, 0);   // 存着的 HEIC 图（显示成破图）后台转 JPEG
             var container = document.getElementById('chatMessages');
             container.innerHTML = '';
             if (chatMessages.length === 0) {
@@ -21843,6 +21844,7 @@ body {
             var provId = document.getElementById('chatProviderSelect').value;
             var item = getKeyItemById(provId);
             if (!item || !chatSelectedModel) return;
+            await chatFixHeic().catch(function () {});   // 存着的 HEIC 图先转 JPEG，不然 OpenAI 报「unsupported image format」
 
             var _userSentChapter = false;
             if (chatReadingMode) {
@@ -23453,9 +23455,51 @@ body {
             });
         }
         // 统一入口：两处收图的地方（选文件、粘贴）都走它，别各写一遍
+        /* 2026-11-17 岚：她发的照片是 HEIC（苹果相机格式，文件名却是 .jpg）——浏览器画不出来（气泡里是破图），
+           Gemini 认得、OpenAI 报 unsupported image format。→ 收图时先转 JPEG；已经存着的，打开对话、发请求前也转（chatFixHeic）。 */
+        function chatIsHeic(url) {
+            var m = /^data:[^,]*;base64,([A-Za-z0-9+/]{44})/.exec(url || ''); if (!m) return false;
+            var h; try { h = atob(m[1]); } catch (e) { return false; }
+            return h.slice(4, 8) === 'ftyp' && /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(h.slice(8, 12)) && h.indexOf('avif') < 0;
+        }
+        function chatHeicToJpeg(url) {
+            return new Promise(function (res, rej) {
+                if (window.heic2any) return res();
+                var s = document.createElement('script'); s.src = 'heic2any.min.js';   // 自家托管 heic2any 0.0.4（1.3MB，只在碰到 HEIC 时加载）
+                s.onload = function () { res(); }; s.onerror = function () { rej(new Error('HEIC 转换器加载失败')); };
+                document.head.appendChild(s);
+            }).then(function () { return fetch(url).then(function (r) { return r.blob(); }); })
+              .then(function (b) { return heic2any({ blob: b, toType: 'image/jpeg', quality: 0.85 }); })
+              .then(function (out) { out = Array.isArray(out) ? out[0] : out; return new Promise(function (res) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.readAsDataURL(out); }); })
+              .then(function (jpg) { return chatShrinkImage(jpg, 'image/jpeg'); });
+        }
+        var _heicJobs = {};
+        function chatFixHeic() {
+            var cid = chatCurrentConvId, jobs = [];
+            chatMessages.forEach(function (m) {
+                if (!m || !Array.isArray(m.content)) return;
+                m.content.forEach(function (c) {
+                    if (!c || c.type !== 'image_url' || !c.image_url || !chatIsHeic(c.image_url.url)) return;
+                    var old = c.image_url.url, k = old.length + ':' + old.slice(-40);
+                    if (!_heicJobs[k]) _heicJobs[k] = chatHeicToJpeg(old);
+                    jobs.push(_heicJobs[k].then(function (jpg) {
+                        if (c.image_url.url !== old) return 0;
+                        c.image_url.url = jpg;
+                        document.querySelectorAll('img.chat-user-img').forEach(function (im) { if (im.getAttribute('src') === old) im.setAttribute('src', jpg); });
+                        return 1;
+                    }, function () { delete _heicJobs[k]; return 0; }));
+                });
+            });
+            if (!jobs.length) return Promise.resolve();
+            return Promise.all(jobs).then(function (r) {
+                if (r.some(Boolean) && chatCurrentConvId === cid) { chatSaveCurrentConv(true); if (typeof chatSyncPush === 'function') chatSyncPush(); }
+            });
+        }
         function chatAddImage(dataUrl, mime) {
-            chatShrinkImage(dataUrl, mime).then(function (small) {
-                chatPendingImages.push({ base64: small, type: (small === dataUrl ? mime : 'image/jpeg') });
+            var heic = chatIsHeic(dataUrl);
+            (heic ? chatHeicToJpeg(dataUrl).catch(function () { return null; }) : chatShrinkImage(dataUrl, mime)).then(function (small) {
+                if (!small) { showToast('这张是 HEIC 格式，没转成 JPG，没加上'); return; }
+                chatPendingImages.push({ base64: small, type: (heic || small !== dataUrl ? 'image/jpeg' : mime) });
                 chatRenderAttachPreview(); chatUpdateTokenHint();
             });
         }
