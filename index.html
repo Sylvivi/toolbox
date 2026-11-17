@@ -13664,6 +13664,7 @@ body {
                 // fonts: 字体库 + 五个位置选择，按时间戳护栏覆盖（云端更新才覆盖，含当前选中的字体）
                 readingApplyFontSync(manifest);
                 readingApplyBgSync(manifest);
+                var localDraw = drawSettingsSnapshot(), drawDirty = !!localDraw && (!manifest.drawSettings || localDraw.ts > manifest.drawSettings.ts);
                 drawSettingsApply(manifest.drawSettings);
 
                 // 阅读进度：逐本书按时间戳取较新的（两台设备读不同的书不会互相覆盖）
@@ -13802,7 +13803,7 @@ body {
                     });
 
                     // 7) 更新 manifest（有变化时才写）
-                    if (pushPromises.length > 0 || mergedKeys.manifestDirty || mergedSnips.manifestDirty || checkinDirty || marksDirty) {
+                    if (pushPromises.length > 0 || mergedKeys.manifestDirty || mergedSnips.manifestDirty || checkinDirty || marksDirty || drawDirty) {
                         var newManifest = cfBuildManifest();
                         newManifest.tombstones = mergedTombs;
                         pushPromises.push(cfPutManifest(newManifest));
