@@ -16198,7 +16198,36 @@ body {
                 while (isGap(b.previousElementSibling)) b.previousElementSibling.remove();
                 while (isGap(b.nextElementSibling)) b.nextElementSibling.remove(); });
         }
-        function _drawOpenBig(img, url) { img.onclick = function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); var st = img.closest('.cds');
+        // 11-18 Codex：按当前对话的消息顺序看图，翻到哪张才取那张原图。
+        function chatOpenImages(clicked) {
+            var root=document.getElementById('chatMessages');if(!root||!root.contains(clicked))return false;
+            var entries=[], used=new Set(), nodes=Array.from(root.querySelectorAll('img.chat-gen-img, img.chat-user-img'));
+            function add(id,url,prompt,msgIdx){
+                var node=nodes.find(function(x){var row=x.closest('.chat-msg'),w=x.closest('.chat-draw');return !used.has(x)&&row&&Number(row.dataset.idx)===msgIdx&&(id?(x.dataset.drawimg||x.dataset.genimg||(w&&w.dataset.draw))===id:x.getAttribute('src')===url);});
+                if(node)used.add(node);
+                entries.push({id:id,url:node&&node.getAttribute('src')||url,prompt:prompt||'',node:node,msgIdx:msgIdx});
+            }
+            chatMessages.forEach(function(msg,idx){
+                if(msg.genImage){add(msg.imgId,'',msg.prompt,idx);return;}
+                var content=msg.content;
+                if(Array.isArray(content))content.forEach(function(part){if(part.type==='image_url'&&part.image_url)add(null,part.image_url.url,'',idx);});
+                var text=typeof content==='string'?content:Array.isArray(content)?content.filter(function(p){return p.type==='text';}).map(function(p){return p.text;}).join('\n'):'';
+                if(msg.role==='assistant')chatDrawExtract(text,idx).items.forEach(function(it){add(it.id,'',it.prompt,idx);});
+                (msg.wordPictures||[]).forEach(function(pic){add(pic.id,'',pic.prompt,idx);});
+            });
+            nodes.forEach(function(node){if(used.has(node))return;var w=node.closest('.chat-draw'),id=node.dataset.drawimg||node.dataset.genimg||(w&&w.dataset.draw);entries.push({id:id,url:node.getAttribute('src'),prompt:node.alt||'',node:node});});
+            var start=entries.findIndex(function(it){return it.node===clicked;});if(start<0)return false;
+            var blank='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==',list=entries.map(function(it,k){return it.url||blank+'#chat-'+k;}),prompts=entries.map(function(it){return /^(生成的插图|插图)$/.test(it.prompt)?'':it.prompt;});
+            function full(k){var it=entries[k];if(!it.id)return Promise.resolve(list[k]);if(!it.full)it.full=genImgGet(it.id).then(function(url){if(!url){it.full=null;throw new Error('暂未取到原图，请稍后重试');}it.ready=true;list[k]=url;if(it.node&&it.node.isConnected){it.node.src=url;it.node.removeAttribute('data-thumb');}return url;},function(e){it.full=null;throw e;});return it.full;}
+            genImgLightbox(list[start],list,prompts,{index:start,fullSource:full,onChange:function(k,img,mask,paintPrompt){
+                mask._chatIndex=k;var it=entries[k];
+                if(it.id&&!it.url&&!it.ready)genImgShow(it.id).then(function(r){if(!r||it.ready)return;it.url=r.url;list[k]=r.url;if(mask.isConnected&&mask._chatIndex===k)img.src=r.url;}).catch(function(){});
+                if(it.id){genImgPromptGet(it.id).then(function(p){if(p){prompts[k]=p;if(mask.isConnected&&mask._chatIndex===k)paintPrompt();}}).catch(function(){});
+                    full(k).then(function(url){if(mask.isConnected&&mask._chatIndex===k)img.src=url;}).catch(function(e){if(mask.isConnected&&mask._chatIndex===k)showToast(e.message);});}
+            }});
+            return true;
+        }
+        function _drawOpenBig(img, url) { img.onclick = function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); if(chatOpenImages(img))return; var st = img.closest('.cds');
             var images = st ? [].slice.call(st.querySelectorAll('img.chat-gen-img')).filter(function(x) { return x.src && !/^about:|^$/.test(x.src) && x.src !== location.href; }) : [img];
             /* 2026-11-17 她：「同步过来的那台点图没反应，不出大图」——上一版点开前要先把这一排原图全从服务器取完（每张两三 MB），网慢就像没反应。
                → 一点马上开大图（先用手上的缩略图），原图后台取，到了就换上（卡片、大图、左右翻的列表一起换）；描述也先用本机的，取到云上的再补。 */
@@ -16366,7 +16395,7 @@ body {
         document.addEventListener('click', function (e) {
             var t = e.target;
             if (t && t.tagName === 'IMG' && t.classList && t.classList.contains('chat-user-img') && t.src) {
-                genImgLightbox(t.src);
+                if(!chatOpenImages(t))genImgLightbox(t.src);
             }
         });
 
@@ -17225,7 +17254,8 @@ body {
 
         // 生图大图查看
         // list：同一摞的几张图（2026-10-07 她：「点图片后可以左右切」）。没给就跟以前一样只看一张
-        function genImgLightbox(dataURL, list, prompts) {
+        function genImgLightbox(dataURL, list, prompts, options) {
+            options=options||{};var i=typeof options.index==='number'?options.index:Math.max(0,(list||[]).indexOf(dataURL));
             var mask = document.createElement('div');
             mask.className = 'gen-lightbox-mask';
             var img = document.createElement('img');
@@ -17240,7 +17270,7 @@ body {
                 try {
                     /* 2026-11-17 她：「webp 会有啥影响吗，做头像之类的」→ 有的网站、App 换头像只认 JPG/PNG。
                        下载一律存 PNG（GIF 动图照原样）；手上还是缩略图（原图没到）就先取原图再存，别存成糊的小图。 */
-                    var src=img.src, thumbCard=[].slice.call(document.querySelectorAll('img.chat-gen-img[data-thumb="1"]')).filter(function(x){return x.src===src;})[0];
+                    var src=options.fullSource?await options.fullSource(i):img.src, thumbCard=[].slice.call(document.querySelectorAll('img.chat-gen-img[data-thumb="1"]')).filter(function(x){return x.src===src;})[0];
                     if(thumbCard){ var w0=thumbCard.closest('.chat-draw'), gid0=thumbCard.getAttribute('data-drawimg')||thumbCard.getAttribute('data-genimg')||(w0&&w0.getAttribute('data-draw')); var full0=gid0&&await genImgGet(gid0); if(full0){ src=full0; img.src=full0; } }
                     var r=await fetch(src); if(!r.ok)throw new Error('图片读取失败'); var blob=await r.blob();
                     if(blob.type!=='image/png'&&blob.type!=='image/gif'){ var bmp=await new Promise(function(res,rej){var im=new Image();im.onload=function(){res(im);};im.onerror=function(){rej(new Error('图片转换失败'));};im.src=src;});
@@ -17260,7 +17290,7 @@ body {
             promptBtn.type = 'button'; promptBtn.className = 'gen-lightbox-prompt-toggle'; promptBtn.setAttribute('aria-expanded', 'false');
             promptBox.className = 'gen-lightbox-prompt'; promptBox.hidden = true;
             var promptTitle = document.createElement('b'); promptTitle.textContent = '提示词'; promptBox.append(promptTitle, promptText);
-            function paintPrompt() { var at = list ? Math.max(0, list.indexOf(img.src)) : 0, text = prompts[at] || '';
+            function paintPrompt() { var at = list ? i : 0, text = prompts[at] || '';
                 promptText.textContent = text; promptText.scrollTop = 0; promptBtn.hidden = !text; promptBox.hidden = !text || !promptOpen;
                 promptBtn.textContent = promptOpen ? '收起提示词 −' : '提示词 ＋'; promptBtn.setAttribute('aria-expanded', String(promptOpen && !!text)); }
             promptBtn.onclick = function(e) { e.stopPropagation(); promptOpen = !promptOpen; paintPrompt(); };
@@ -17275,7 +17305,7 @@ body {
             // 别让底下页面的左右滑切页、右滑返回接到这里的手势
             mask.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
             if (list) {
-                var i = Math.max(0, list.indexOf(dataURL)), n = list.length;
+                var n = list.length;
                 var cnt = document.createElement('div'); cnt.className = 'gen-lightbox-n'; mask.appendChild(cnt);
                 var L = document.createElement('button'), R = document.createElement('button');
                 L.className = 'gen-lightbox-arr l'; R.className = 'gen-lightbox-arr r'; L.textContent = '‹'; R.textContent = '›';
@@ -17288,7 +17318,7 @@ body {
                     if (j < 0 || j >= n) { img.classList.add('glb-anim'); img.style.transform = ''; return; }
                     img.classList.add('glb-anim'); img.style.transform = 'translateX(' + (-d * 60) + 'vw)'; img.style.opacity = '0';
                     setTimeout(function () {
-                        i = j; img.classList.remove('glb-anim'); img.src = list[i]; img.style.transform = 'translateX(' + (d * 30) + 'vw)'; paint();
+                        i = j; img.classList.remove('glb-anim'); img.src = list[i]; img.style.transform = 'translateX(' + (d * 30) + 'vw)'; paint();if(options.onChange)options.onChange(i,img,mask,paintPrompt);
                         requestAnimationFrame(function () { requestAnimationFrame(function () { img.classList.add('glb-anim'); img.style.transform = ''; img.style.opacity = ''; }); });
                     }, 160);
                 };
@@ -17307,6 +17337,7 @@ body {
                 }, { passive: true });
             }
             document.body.appendChild(mask);
+            if(options.onChange)options.onChange(i,img,mask,paintPrompt);
         }
         // 对话模式：生图弹窗（描述 + 风格 → 生成）
         function genImageOpenDialog() {
