@@ -16199,8 +16199,11 @@ body {
            没连书库同步（朋友那台）、后台没更新、后台连不了这个画图地址：照旧浏览器自己画。钥匙只随这一次请求递给自家后台，后台不存。 */
         var _drawJobsOk = null;
         function chatDrawJobsOk(cfg) {
-            if (!bkSyncCfg() || !/^https:\/\//.test(cfg.baseUrl || '')) return Promise.resolve(false);
-            if (!_drawJobsOk) _drawJobsOk = translateWordApi('/capabilities', null, false, 8000).then(function (c) { return !!(c && c.chatJobs); }, function () { _drawJobsOk = null; return false; });
+            // 11-18 岚：她那台 14:31 两张没走后台、浏览器自己画了，看不出为什么 → 每次改走浏览器直画都记一条 rdDiag（同步到 diag_resume，岚能看）
+            if (!bkSyncCfg()) { rdDiag('drawDirect', { why: '没连书库同步' }); return Promise.resolve(false); }
+            if (!/^https:\/\//.test(cfg.baseUrl || '')) { rdDiag('drawDirect', { why: '地址不是 https' }); return Promise.resolve(false); }
+            if (!_drawJobsOk) _drawJobsOk = translateWordApi('/capabilities', null, false, 8000).then(function (c) { if (!(c && c.chatJobs)) rdDiag('drawDirect', { why: '后台没这功能' }); return !!(c && c.chatJobs); },
+                function (e) { _drawJobsOk = null; rdDiag('drawDirect', { why: '问后台失败', err: String(e && e.message || e).slice(0, 80) }); return false; });
             return _drawJobsOk;
         }
         function chatDrawStatus(id, text, onclick) { document.querySelectorAll('.chat-draw[data-draw="' + id + '"] .chat-draw-ph').forEach(function (p2) { p2.textContent = text; p2.onclick = onclick ? function () { onclick(p2.parentNode); } : null; }); }
@@ -16255,10 +16258,11 @@ body {
             var fullPrompt = chatDrawFullPrompt(prompt);
             function direct() {   // 浏览器自己画也限时五分钟，免得网卡住时卡片一直「正在画…」
                 var ac = typeof AbortController === 'function' ? new AbortController() : null, tm = ac ? setTimeout(function () { ac.abort(); }, 300000) : 0;
+                var t0 = Date.now(), tick = setInterval(function () { chatDrawStatus(id, '🎨 正在画 · 已等 ' + Math.round((Date.now() - t0) / 1000) + ' 秒'); }, 1000);   // 跟后台那条一样显示秒数
                 return fetch(cfg.baseUrl + '/images/generations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.apiKey },
                     body: JSON.stringify({ model: cfg.model, prompt: fullPrompt, n: 1, size: genImageSize() }), signal: ac ? ac.signal : undefined })
                     .catch(function (e) { throw e && e.name === 'AbortError' ? new Error('等太久没回') : e; })
-                    .finally(function () { clearTimeout(tm); })
+                    .finally(function () { clearTimeout(tm); clearInterval(tick); })
                     .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 80)); var d = (JSON.parse(t).data || [])[0] || {};
                         if (d.b64_json) return 'data:image/png;base64,' + d.b64_json; if (d.url) return _genUrlToDataURL(d.url); throw new Error('没给图'); }); })
                     .then(function (url) { return genImgPut(id, url, fullPrompt).then(function () { return url; }); });
@@ -16269,7 +16273,7 @@ body {
                 var asked = auto ? translateWordApi('/job?id=' + encodeURIComponent(id), null, false, 15000).catch(function (e) { if (e.status === 404) return null; throw e; }) : Promise.resolve(null);
                 return asked.then(function (job) { if (job) return chatDrawFollow(id, fullPrompt, job); return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } }, false, 30000)   // 超时了点「再试」也安全：后台按编号去重，收到过就不会画第二张
                     .then(function (job) { return chatDrawFollow(id, fullPrompt, job); },
-                        function (e) { if (e.status === 400) return direct(); throw e; }); });   // 400＝后台还没收下这张（地址它连不了之类），浏览器自己画不会重复
+                        function (e) { if (e.status === 400) { rdDiag('drawDirect', { why: '后台不收', err: String(e.message).slice(0, 80) }); return direct(); } throw e; }); });   // 400＝后台还没收下这张（地址它连不了之类），浏览器自己画不会重复
             }).then(function (url) { chatDrawShow(id, url); }, function (e) { chatDrawFail(id, prompt, e); })
                 .then(function () { delete _drawBusy[id]; });
         }
