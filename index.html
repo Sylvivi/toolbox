@@ -16262,9 +16262,11 @@ body {
             }
             chatDrawJobsOk(cfg).then(function (ok) {
                 if (!ok) return direct();
-                return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } })
+                // 自动画（新回复、刚写完的回复）先问后台：已经在画、画过、刚失败过的都不重发，只有后台没这回事才发
+                var asked = auto ? translateWordApi('/job?id=' + encodeURIComponent(id)).catch(function (e) { if (e.status === 404) return null; throw e; }) : Promise.resolve(null);
+                return asked.then(function (job) { if (job) return chatDrawFollow(id, fullPrompt, job); return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } })
                     .then(function (job) { return chatDrawFollow(id, fullPrompt, job); },
-                        function (e) { if (e.status === 400) return direct(); throw e; });   // 400＝后台还没收下这张（地址它连不了之类），浏览器自己画不会重复
+                        function (e) { if (e.status === 400) return direct(); throw e; }); });   // 400＝后台还没收下这张（地址它连不了之类），浏览器自己画不会重复
             }).then(function (url) { chatDrawShow(id, url); }, function (e) { chatDrawFail(id, prompt, e); })
                 .then(function () { delete _drawBusy[id]; });
         }
@@ -19106,7 +19108,11 @@ body {
                     // 聊天画图（2026-10-06）：[画图:…] 换成图；文字本身不改（上下文里还是这段字）
                     var _dx = chatDrawExtract(text, msgIdx), _dh = renderText(_dx.text);
                     _dh = chatDrawPlace(_dh, _dx.items);
-                    h += _dh; var _drawAuto = false; // 旧消息先取云端原图，不自动重新生成
+                    h += _dh;
+                    /* 旧消息先取云端原图，不自动重新生成。
+                       11-18 岚：她「两张图三四分钟了还没出来」——那条回复等了一分多钟、是在后台写完的（chatBgFinish），回来整段重画走的是这里，
+                       被当成旧消息，图一张都没开始画。→ 最后一条、十分钟内刚写完的回复照样自动画；自动画前先问后台有没有这张（chatDrawRun），有就接着等、不重发。 */
+                    var _drawAuto = !!(isLastAi && chatMessages[msgIdx] && Date.now() - (chatMessages[msgIdx].ts || 0) < 10 * 60000);
                 } else if (role === 'ai' && text && typeof text === 'string' && text.indexOf('</') >= 0 && DOC_OP_RE.test(text)) {
                     DOC_OP_RE.lastIndex = 0;   // 11-01 岚：AI 提的文档修改 → 正文藏标签、底下出小卡片
                     var _ox = chatDocOpsExtract(text);
