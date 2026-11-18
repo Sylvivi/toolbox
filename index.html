@@ -4599,7 +4599,7 @@ body {
         #tw-wall .tww-cell.open { grid-column:1/-1; }
         #tw-wall .tww-stack.open { width:100%;height:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;cursor:default; }
         #tw-wall .tww-stack.open > .chat-draw { position:relative;inset:auto;aspect-ratio:3/4;box-shadow:2px 2px 0 var(--text);cursor:zoom-in;transform:none!important;opacity:1!important;z-index:auto!important; }
-        #tw-wall .tww-cell.open .tww-cap { cursor:pointer; }
+        #tw-wall .tww-cell.open .tww-cap { cursor:pointer;order:-1;margin:0 0 12px; }   /* 铺开后日期挪到最上面当抬头，点它收起——一天上百张时不用滑到底找 */
         #tw-wall .tww-cap { margin-top:13px;text-align:center;font-size:13px;font-weight:600;line-height:1.6; }
         #tw-wall .tww-cap small { display:block;color:var(--text-muted);font-size:11px;font-weight:400; }
         #tw-wall .tww-word { display:block;color:var(--text-muted);font-size:11px;font-weight:400;max-width:130px;overflow-wrap:anywhere; }
@@ -40596,7 +40596,20 @@ body {
                         function update(k) { at[date]=k;stack.dataset.current=k;count.textContent=(k+1)+' / '+items.length+' 张';word.textContent=items[k].word;
                             Array.from(stack.children).forEach(async function(card,i) { var im=card.querySelector('img');if(Math.abs(i-k)>2||im.dataset.loaded)return;im.dataset.loaded='1';try {im.src=await translateWordImage(items[i].id,true);}catch(e){delete im.dataset.loaded;} }); }
                         stack._load=function(){update(at[date]||0);};
-                        async function big(k) {try {var url=await translateWordImage(items[k].id,false);if(!wall.isConnected)return;genImgLightbox(url);var mask=document.querySelector('.gen-lightbox-mask');if(mask){mask.style.zIndex='100060';var del=document.createElement('button');del.textContent='删除';del.style='position:absolute;bottom:24px;right:24px;padding:8px 16px';del.onclick=async function(e){e.stopPropagation();if(await translateWordDelete(items[k].id)){mask.click();at[date]=0;paint();}};mask.appendChild(del);}}catch(e){showToast(e.message);}}
+                        /* 铺开后点一张看大图：能左右滑着翻这一天的图（11-18 她：「点开大图后怎么左右滑动切换」）。
+                           先拿手上的缩略图马上开，翻到哪张再取哪张的原图换上——一天上百张，别一口气取全部原图。删除删的是正在看的那张。 */
+                        function big(k) {
+                            var cards=Array.from(stack.children), blank='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+                            var list=items.map(function(it,i){var im=cards[i]&&cards[i].querySelector('img');return im&&im.dataset.loaded&&im.getAttribute('src')?im.src:blank+'#'+i;});
+                            genImgLightbox(list[k],list,items.map(function(){return '';}));
+                            var masks=document.querySelectorAll('.gen-lightbox-mask'),mask=masks[masks.length-1];if(!mask)return;mask.style.zIndex='100060';
+                            var limg=mask.querySelector('img'),full={};
+                            function fill(){var i=list.indexOf(limg.src);if(i<0||full[i])return;full[i]=1;translateWordImage(items[i].id,false).then(function(u){var was=list[i];list[i]=u;if(limg.src===was)limg.src=u;},function(e){full[i]=0;showToast(e.message);});}
+                            new MutationObserver(fill).observe(limg,{attributes:true,attributeFilter:['src']});fill();
+                            var del=document.createElement('button');del.textContent='删除';del.style='position:absolute;bottom:24px;right:24px;padding:8px 16px;z-index:3';
+                            del.addEventListener('touchstart',function(e){e.stopPropagation();},{passive:true});
+                            del.onclick=async function(e){e.stopPropagation();var i=Math.max(0,list.indexOf(limg.src));if(await translateWordDelete(items[i].id)){mask.click();at[date]=0;paint();}};mask.appendChild(del);
+                        }
                         /* 11-18 岚，她要的：点一摞＝铺满整行、一行三张；点其中一张看大图；点下面日期那行收起。
                            一天可能上百张 → 只给滑到眼前的那几张取缩略图（手机发热是硬约束）。 */
                         var spread=null;
