@@ -5097,6 +5097,14 @@ body {
         }
         .gen-lightbox-mask img { max-width: 100%; max-height: 100%; border-radius: 8px; }
         .gen-lightbox-save { position:absolute;bottom:24px;left:24px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;background:#fff;color:#111;border:2px solid #111;box-shadow:3px 3px 0 #111;cursor:pointer; }
+        .genimg-like { position:absolute;top:6px;right:6px;width:28px;height:28px;padding:0;border:1px solid rgba(0,0,0,.2);border-radius:50%;background:rgba(255,255,255,.92);color:#555;font:20px/1 sans-serif;cursor:pointer;z-index:120; }
+        .genimg-like[aria-pressed="true"] { color:#df537c; }
+        .gen-lightbox-mask > .genimg-like { top:24px;right:24px;width:38px;height:38px;font-size:25px;border:2px solid #111;border-radius:0;box-shadow:3px 3px 0 #111; }
+        #tw-wall.tww-selecting .genimg-like { pointer-events:none;left:5px;right:auto;opacity:1; }
+        #tw-wall.tww-selecting .genimg-like[aria-pressed="false"] { display:none; }
+        #tw-wall .tww-filters { display:flex;gap:8px;padding:0 18px 8px;flex-shrink:0; }
+        #tw-wall .tww-filters button { border:1px solid var(--text);background:transparent;color:inherit;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer; }
+        #tw-wall .tww-filters button[aria-pressed="true"] { background:var(--text);color:var(--bg,#fff); }
         .gen-lightbox-prompt-toggle{position:absolute;left:78px;bottom:24px;min-height:38px;padding:0 12px;border:2px solid #111;border-radius:0;background:#f4e8a8;color:#111;box-shadow:3px 3px 0 #111;font-size:12px;font-weight:600;cursor:pointer}
         .gen-lightbox-prompt{position:absolute;left:24px;bottom:78px;width:min(440px,calc(100% - 48px));box-sizing:border-box;border:2px solid #111;background:#fffaf0;color:#292720;box-shadow:4px 4px 0 #111;padding:10px 12px;text-align:left}
         .gen-lightbox-prompt b{display:block;font-size:11px;font-weight:700;padding-bottom:6px;border-bottom:1px solid #111;margin-bottom:7px;letter-spacing:1px}
@@ -16048,7 +16056,18 @@ body {
         var DRAW_POS_DEF = '这是一张用手机随手拍下来的真实照片，不是CG、不是渲染图、不是精修图。皮肤是真实的皮肤：干净细腻、有自然的光泽和质感，不是磨皮也不是塑料感。光线就是当时环境里的自然光，构图随手、不刻意。';
         var DRAW_NEG_DEF = 'CGI, 3D render, anime, illustration, airbrushed skin, plastic skin, oversaturated, watermark, text, distorted anatomy, extra limbs, extra fingers, unrealistic body proportions';
         function chatDrawTxt(k) { var v = localStorage.getItem('chat_draw_' + k); return v == null ? (k === 'pos' ? DRAW_POS_DEF : DRAW_NEG_DEF) : v; }
-        var DRAW_SYNC_KEYS = ['chat_draw_model', 'chat_draw_pos', 'chat_draw_neg', 'gen_style_default', 'gen_style_book', 'gen_image_size'];
+        function imageLikesGet(){try{return JSON.parse(localStorage.getItem('image_likes')||'{}');}catch(e){return {};}}
+        function imageLiked(id){var v=imageLikesGet()[id];return !!(v&&v.on);}
+        function imageLikesPaint(){var values=imageLikesGet();document.querySelectorAll('.genimg-like').forEach(function(b){var v=values[b.dataset.likeId],on=!!(v&&v.on);b.textContent=on?'♥':'♡';b.setAttribute('aria-pressed',String(on));b.title=on?'取消喜欢':'喜欢';b.setAttribute('aria-label',b.title);});}
+        function imageLikesChanged(){imageLikesPaint();window.dispatchEvent(new Event('image-likes-change'));}
+        function imageLikeButton(parent,id,img){
+            if(!id)return null;var b=parent.querySelector(':scope > .genimg-like');
+            if(!b){b=document.createElement('button');b.type='button';b.className='genimg-like';parent.appendChild(b);b.addEventListener('touchstart',function(e){e.stopPropagation();},{passive:true});b.onclick=function(e){e.stopPropagation();var values=imageLikesGet(),key=b.dataset.likeId;values[key]={on:!imageLiked(key),ts:Math.max(Date.now(),((values[key]||{}).ts||0)+1)};localStorage.setItem('image_likes',JSON.stringify(values));drawSettingsTouch('image_likes');imageLikesChanged();};}
+            b.dataset.likeId=id;b.hidden=false;var on=imageLiked(id);b.textContent=on?'♥':'♡';b.setAttribute('aria-pressed',String(on));b.title=on?'取消喜欢':'喜欢';b.setAttribute('aria-label',b.title);
+            if(img&&!parent.closest('#tw-wall')){var place=function(){b.style.left=Math.max(0,img.offsetLeft+img.clientWidth-34)+'px';b.style.top=(img.offsetTop+6)+'px';b.style.right='auto';};img.removeEventListener('load',b._place);b._place=place;img.addEventListener('load',place);requestAnimationFrame(place);}
+            return b;
+        }
+        var DRAW_SYNC_KEYS = ['chat_draw_model', 'chat_draw_pos', 'chat_draw_neg', 'gen_style_default', 'gen_style_book', 'gen_image_size', 'image_likes'];
         function drawSettingsSnapshot() {
             var values = {}, any = false;
             DRAW_SYNC_KEYS.forEach(function(k) { var value = localStorage.getItem(k); if (value !== null) any = true;
@@ -16064,9 +16083,14 @@ body {
         }
         function drawSettingsApply(data, force) {
             if (!data || !data.values || !data.ts) return;
-            var local = drawSettingsSnapshot(); if (!force && local && data.ts <= local.ts) return;
-            DRAW_SYNC_KEYS.forEach(function(k) { if (!(k in data.values)) return; var value = data.values[k]; if (value === null) localStorage.removeItem(k); else localStorage.setItem(k, value); });
+            var likes=imageLikesGet(), beforeLikes=JSON.stringify(likes), remote={};try{remote=JSON.parse(data.values.image_likes||'{}');}catch(e){}
+            Object.keys(remote).forEach(function(id){if(!likes[id]||remote[id].ts>likes[id].ts)likes[id]=remote[id];});
+            var likesDirty=Object.keys(likes).some(function(id){return !remote[id]||likes[id].ts>remote[id].ts;});
+            localStorage.setItem('image_likes',JSON.stringify(likes));if(JSON.stringify(likes)!==beforeLikes)imageLikesChanged();
+            var local = drawSettingsSnapshot(); if (!force && local && data.ts <= local.ts) {if(likesDirty)drawSettingsTouch('image_likes');return;}
+            DRAW_SYNC_KEYS.forEach(function(k) { if (k==='image_likes'||!(k in data.values)) return; var value = data.values[k]; if (value === null) localStorage.removeItem(k); else localStorage.setItem(k, value); });
             localStorage.setItem('chat_draw_settings_ts', data.ts); chatDrawFillTxt(); presetRenderPickers();
+            if(likesDirty)drawSettingsTouch('image_likes');
         }
         function chatDrawSaveTxt(k, v) { try { if (v == null) localStorage.removeItem('chat_draw_' + k); else localStorage.setItem('chat_draw_' + k, v); drawSettingsTouch('chat_draw_' + k); } catch (e) {} }
         function chatDrawFillTxt() { var a = document.getElementById('chatDrawPos'), b = document.getElementById('chatDrawNeg'); if (a) a.value = chatDrawTxt('pos'); if (b) b.value = chatDrawTxt('neg'); }
@@ -16219,7 +16243,7 @@ body {
             var start=entries.findIndex(function(it){return it.node===clicked;});if(start<0)return false;
             var blank='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==',list=entries.map(function(it,k){return it.url||blank+'#chat-'+k;}),prompts=entries.map(function(it){return /^(生成的插图|插图)$/.test(it.prompt)?'':it.prompt;});
             function full(k){var it=entries[k];if(!it.id)return Promise.resolve(list[k]);if(!it.full)it.full=genImgGet(it.id).then(function(url){if(!url){it.full=null;throw new Error('暂未取到原图，请稍后重试');}it.ready=true;list[k]=url;if(it.node&&it.node.isConnected){it.node.src=url;it.node.removeAttribute('data-thumb');}return url;},function(e){it.full=null;throw e;});return it.full;}
-            genImgLightbox(list[start],list,prompts,{index:start,fullSource:full,onChange:function(k,img,mask,paintPrompt){
+            genImgLightbox(list[start],list,prompts,{index:start,fullSource:full,likeId:function(k){return entries[k].id;},onChange:function(k,img,mask,paintPrompt){
                 mask._chatIndex=k;var it=entries[k];
                 if(it.id&&!it.url&&!it.ready)genImgShow(it.id).then(function(r){if(!r||it.ready)return;it.url=r.url;list[k]=r.url;if(mask.isConnected&&mask._chatIndex===k)img.src=r.url;}).catch(function(){});
                 if(it.id){genImgPromptGet(it.id).then(function(p){if(p){prompts[k]=p;if(mask.isConnected&&mask._chatIndex===k)paintPrompt();}}).catch(function(){});
@@ -16227,14 +16251,14 @@ body {
             }});
             return true;
         }
-        function _drawOpenBig(img, url) { img.onclick = function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); if(chatOpenImages(img))return; var st = img.closest('.cds');
+        function _drawOpenBig(img, url) { var likeWrap=img.closest('.chat-draw')||img.closest('.chat-gen-wrap'),likeId=img.dataset.drawimg||img.dataset.genimg||(likeWrap&&likeWrap.dataset.draw);if(likeWrap&&likeId)imageLikeButton(likeWrap,likeId,img);img.onclick = function (e) { if (img.closest('.cds:not(.open)')) return; e.stopPropagation(); if(chatOpenImages(img))return; var st = img.closest('.cds');
             var images = st ? [].slice.call(st.querySelectorAll('img.chat-gen-img')).filter(function(x) { return x.src && !/^about:|^$/.test(x.src) && x.src !== location.href; }) : [img];
             /* 2026-11-17 她：「同步过来的那台点图没反应，不出大图」——上一版点开前要先把这一排原图全从服务器取完（每张两三 MB），网慢就像没反应。
                → 一点马上开大图（先用手上的缩略图），原图后台取，到了就换上（卡片、大图、左右翻的列表一起换）；描述也先用本机的，取到云上的再补。 */
             var gid = function (x) { var w = x.closest('.chat-draw'); return x.getAttribute('data-drawimg') || x.getAttribute('data-genimg') || (w && w.getAttribute('data-draw')); };
             var list = images.map(function (x) { return x.src; });
             var prompts = images.map(function (x) { return /^(生成的插图|插图)$/.test(x.alt) ? '' : (x.alt || ''); });
-            genImgLightbox(img.src, list, prompts);
+            genImgLightbox(img.src, list, prompts,{likeId:function(k){return gid(images[k]);}});
             images.forEach(function (x, k) {
                 genImgPromptGet(gid(x)).then(function (p) { if (p) prompts[k] = p; }).catch(function () {});
                 if (x.getAttribute('data-thumb') !== '1') return;
@@ -17291,6 +17315,7 @@ body {
             promptBox.className = 'gen-lightbox-prompt'; promptBox.hidden = true;
             var promptTitle = document.createElement('b'); promptTitle.textContent = '提示词'; promptBox.append(promptTitle, promptText);
             function paintPrompt() { var at = list ? i : 0, text = prompts[at] || '';
+                var likeId=options.likeId&&options.likeId(i);if(likeId)imageLikeButton(mask,likeId);else{var like=mask.querySelector(':scope > .genimg-like');if(like)like.hidden=true;}
                 promptText.textContent = text; promptText.scrollTop = 0; promptBtn.hidden = !text; promptBox.hidden = !text || !promptOpen;
                 promptBtn.textContent = promptOpen ? '收起提示词 −' : '提示词 ＋'; promptBtn.setAttribute('aria-expanded', String(promptOpen && !!text)); }
             promptBtn.onclick = function(e) { e.stopPropagation(); promptOpen = !promptOpen; paintPrompt(); };
@@ -40619,15 +40644,18 @@ body {
             var existing = document.getElementById('tw-wall'); if (existing) { existing._close(); return; }
             var backdrop=document.createElement('div');backdrop.id='tw-wall-bg';document.body.appendChild(backdrop);
             var wall = document.createElement('div'); wall.id = 'tw-wall';
-            wall.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:end;padding:16px 18px 6px;flex-shrink:0"><b style="font-size:17px">图片墙</b><div class="tww-actions"><button data-select>多选</button><button data-refresh style="border:0;background:transparent;color:inherit;font:inherit;font-size:12px">刷新</button></div></div><div data-count style="padding:0 18px 8px;font-size:12px;color:var(--text-muted)"></div><div class="tww-selection" hidden><span data-picked-count>已选 0 张</span><button data-select-all>全选</button><button data-delete-picked disabled>删除所选</button></div><div class="tww-body">正在找图片…</div><button data-close style="padding:14px;border:0;background:transparent;color:inherit;font:inherit">返回</button>';
+            wall.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:end;padding:16px 18px 6px;flex-shrink:0"><b style="font-size:17px">图片墙</b><div class="tww-actions"><button data-select>多选</button><button data-refresh style="border:0;background:transparent;color:inherit;font:inherit;font-size:12px">刷新</button></div></div><div data-count style="padding:0 18px 8px;font-size:12px;color:var(--text-muted)"></div><div class="tww-filters"><button data-like-filter="all" aria-pressed="true">全部</button><button data-like-filter="liked" aria-pressed="false">♥ 喜欢</button></div><div class="tww-selection" hidden><span data-picked-count>已选 0 张</span><button data-select-all>全选</button><button data-delete-picked disabled>删除所选</button></div><div class="tww-body">正在找图片…</div><button data-close style="padding:14px;border:0;background:transparent;color:inherit;font:inherit">返回</button>';
             document.body.appendChild(wall);
-            var observer, at = {}, selecting=false, deleting=false, picked=new Set(), allItems=[], cleanups=[], activeDay=null, overviewTop=0;
+            var observer, at = {}, selecting=false, deleting=false, picked=new Set(), allItems=[], cleanups=[], activeDay=null, overviewTop=0, onlyLiked=false;
             function itemDay(item){return new Date(item.created*1000).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'});}
-            function albumItems(){return activeDay?allItems.filter(function(item){return itemDay(item)===activeDay;}):[];}
+            function visibleItems(){return onlyLiked?allItems.filter(function(item){return imageLiked(item.id);}):allItems;}
+            function albumItems(){return activeDay?visibleItems().filter(function(item){return itemDay(item)===activeDay;}):[];}
             function viewPaint(){
                 wall.querySelectorAll('.tww-cell').forEach(function(cell){cell.hidden=!!activeDay&&cell.querySelector('.tww-stack').dataset.day!==activeDay;});
-                wall.querySelector('b').textContent=activeDay||'图片墙';
-                wall.querySelector('[data-count]').textContent=activeDay?albumItems().length+' 张 · 双指捏合返回相册':allItems.length+' 张 · '+new Set(allItems.map(itemDay)).size+' 天 · 点开相册';
+                wall.querySelector('b').textContent=activeDay||(onlyLiked?'喜欢':'图片墙');
+                var visible=visibleItems();wall.querySelector('[data-count]').textContent=activeDay?albumItems().length+' 张 · 双指捏合返回相册':visible.length+' 张 · '+new Set(visible.map(itemDay)).size+' 天 · 点开相册';
+                wall.querySelector('[data-like-filter="all"]').setAttribute('aria-pressed',String(!onlyLiked));wall.querySelector('[data-like-filter="liked"]').setAttribute('aria-pressed',String(onlyLiked));
+                wall.querySelector('[data-like-filter="liked"]').textContent='♥ 喜欢 '+allItems.filter(function(item){return imageLiked(item.id);}).length;
                 selectionPaint();
             }
             function selectionPaint() {
@@ -40638,23 +40666,26 @@ body {
                 wall.querySelector('[data-delete-picked]').textContent=deleting?'删除中…':'删除所选';
                 var scope=albumItems();wall.querySelector('[data-select-all]').textContent=scope.length&&scope.every(function(item){return picked.has(item.id);})?'取消全选':'全选当天';
                 wall.querySelector('[data-select-all]').disabled=deleting||!scope.length;
-                wall.querySelectorAll('.tww-stack > .chat-draw').forEach(function(card){var on=picked.has(card.dataset.picId);card.classList.toggle('tww-picked',on);if(selecting){card.setAttribute('role','checkbox');card.setAttribute('aria-checked',String(on));card.tabIndex=0;}else{card.removeAttribute('role');card.removeAttribute('aria-checked');card.removeAttribute('tabindex');}});
+                wall.querySelectorAll('.tww-stack > .chat-draw').forEach(function(card){var on=picked.has(card.dataset.picId),like=card.querySelector('.genimg-like');if(like)like.disabled=selecting;card.classList.toggle('tww-picked',on);if(selecting){card.setAttribute('role','checkbox');card.setAttribute('aria-checked',String(on));card.tabIndex=0;}else{card.removeAttribute('role');card.removeAttribute('aria-checked');card.removeAttribute('tabindex');}});
             }
             wall.querySelector('[data-select]').onclick=function(){if(deleting)return;selecting=!selecting;picked.clear();selectionPaint();};
             wall.querySelector('[data-select-all]').onclick=function(){if(deleting)return;var scope=albumItems(),clear=scope.every(function(item){return picked.has(item.id);});scope.forEach(function(item){if(clear)picked.delete(item.id);else picked.add(item.id);});selectionPaint();};
+            wall.querySelectorAll('[data-like-filter]').forEach(function(btn){btn.onclick=function(){if(deleting)return;onlyLiked=btn.dataset.likeFilter==='liked';activeDay=null;overviewTop=0;picked.clear();paint(true);};});
+            function likesChange(){if(!wall.isConnected)return;if(onlyLiked){var y=wall.querySelector('.tww-body').scrollTop;paint(true).then(function(){if(wall.isConnected)wall.querySelector('.tww-body').scrollTop=y;});}else viewPaint();}
+            window.addEventListener('image-likes-change',likesChange);
             wall.querySelector('[data-delete-picked]').onclick=async function(){if(deleting||!picked.size)return;deleting=true;selectionPaint();try{var removed=await translateWordDelete(Array.from(picked));removed.forEach(function(id){picked.delete(id);});if(removed.length)await paint();}finally{deleting=false;if(wall.isConnected)selectionPaint();}};
-            function close() { if(observer) observer.disconnect();cleanups.splice(0).forEach(function(clean){clean();}); wall.remove();backdrop.remove();document.removeEventListener('keydown',onKey); }
+            function close() { if(observer) observer.disconnect();cleanups.splice(0).forEach(function(clean){clean();}); wall.remove();backdrop.remove();document.removeEventListener('keydown',onKey);window.removeEventListener('image-likes-change',likesChange); }
             function back(){var open=wall.querySelector('.tww-stack.open');if(open)open._fold();else close();}
             function onKey(e) { if(e.key==='Escape'&&!document.querySelector('.gen-lightbox-mask'))back(); }
             wall._close=close;backdrop.onclick=close;wall.querySelector('[data-close]').onclick=back;document.addEventListener('keydown',onKey);
-            async function paint() {
+            async function paint(useLocal) {
                 var body = wall.querySelector('.tww-body');
                 try {
-                    var data = await translateWordApi(''); if(!wall.isConnected) return;
-                    allItems=data.items;var available=new Set(allItems.map(function(item){return item.id;}));picked.forEach(function(id){if(!available.has(id))picked.delete(id);});
+                    var data = useLocal===true?{items:allItems}:await translateWordApi(''); if(!wall.isConnected) return;
+                    allItems=data.items;var available=new Set(visibleItems().map(function(item){return item.id;}));picked.forEach(function(id){if(!available.has(id))picked.delete(id);});
                     cleanups.splice(0).forEach(function(clean){clean();});body.replaceChildren(); if(observer) observer.disconnect();
                     var groups = new Map();
-                    data.items.forEach(function(item) {
+                    visibleItems().forEach(function(item) {
                         var date = itemDay(item);
                         if(!groups.has(date)) groups.set(date,[]); groups.get(date).push(item);
                     });
@@ -40667,7 +40698,7 @@ body {
                         var stack=document.createElement('div');stack.className='tww-stack';stack.dataset.day=date;
                         var cap=document.createElement('div');cap.className='tww-cap';cap.textContent=date;
                         var count=document.createElement('small'),word=document.createElement('span');word.className='tww-word';cap.append(count,word);
-                        items.forEach(function(item) { var card=document.createElement('div');card.className='chat-draw';card.dataset.picId=item.id;var img=document.createElement('img');img.alt=item.word;card.appendChild(img);stack.appendChild(card); });
+                        items.forEach(function(item) { var card=document.createElement('div');card.className='chat-draw';card.dataset.picId=item.id;var img=document.createElement('img');img.alt=item.word;card.appendChild(img);imageLikeButton(card,item.id);stack.appendChild(card); });
                         cell.append(stack,cap);days.appendChild(cell);
                         function update(k) { at[date]=k;stack.dataset.current=k;count.textContent=(k+1)+' / '+items.length+' 张';word.textContent=items[k].word;
                             Array.from(stack.children).forEach(async function(card,i) { var im=card.querySelector('img');if(Math.abs(i-k)>2||im.dataset.loaded)return;im.dataset.loaded='1';try {im.src=await translateWordImage(items[i].id,true);}catch(e){delete im.dataset.loaded;} }); }
@@ -40678,7 +40709,7 @@ body {
                             var cards=Array.from(stack.children), blank='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
                             var list=items.map(function(it,i){var im=cards[i]&&cards[i].querySelector('img');return im&&im.dataset.loaded&&im.getAttribute('src')?im.src:blank+'#'+i;});
                             var prompts=items.map(function(){return '';}),promptLoads={};
-                            genImgLightbox(list[k],list,prompts,{index:k,onChange:function(i,img,mask,paintPrompt){
+                            genImgLightbox(list[k],list,prompts,{index:k,likeId:function(i){return items[i].id;},onChange:function(i,img,mask,paintPrompt){
                                 mask._wallIndex=i;if(!promptLoads[i])promptLoads[i]=genImgPromptGet(items[i].id);
                                 promptLoads[i].then(function(p){prompts[i]=p||'';if(mask.isConnected&&mask._wallIndex===i)paintPrompt();}).catch(function(){delete promptLoads[i];});
                             }});
@@ -40704,7 +40735,7 @@ body {
                         // 11-18 Codex：先结束拨动，收起不补间整面网格，避免拖影和空白滚动区。
                         function fold() { if(!stack.classList.contains('open'))return; if(spread){spread.disconnect();spread=null;} stack.classList.add('tww-settle');stackControl.reset();cell.classList.remove('open');stack.classList.remove('open');activeDay=null;update(at[date]||0);viewPaint();body.scrollTop=overviewTop;requestAnimationFrame(function(){requestAnimationFrame(function(){stack.classList.remove('tww-settle');});}); }
                         // 铺开时点某一张：抢在 chatDrawStack 的「点一下」前面接住（捕获阶段），别又当成点整摞
-                        stack.addEventListener('click',function(e){if(performance.now()<suppressTapUntil){e.stopImmediatePropagation();e.preventDefault();return;}if(!stack.classList.contains('open'))return;e.stopPropagation();var c=e.target.closest('.chat-draw');if(c&&c.parentNode===stack){if(selecting){if(deleting)return;var id=c.dataset.picId;if(picked.has(id))picked.delete(id);else picked.add(id);selectionPaint();}else big(Array.prototype.indexOf.call(stack.children,c));}},true);
+                        stack.addEventListener('click',function(e){if(e.target.closest('.genimg-like'))return;if(performance.now()<suppressTapUntil){e.stopImmediatePropagation();e.preventDefault();return;}if(!stack.classList.contains('open'))return;e.stopPropagation();var c=e.target.closest('.chat-draw');if(c&&c.parentNode===stack){if(selecting){if(deleting)return;var id=c.dataset.picId;if(picked.has(id))picked.delete(id);else picked.add(id);selectionPaint();}else big(Array.prototype.indexOf.call(stack.children,c));}},true);
                         stack.addEventListener('keydown',function(e){if(selecting&&(e.key===' '||e.key==='Enter')&&e.target.matches('.chat-draw')){e.preventDefault();e.target.click();}});
                         // 11-18 她：滑到下面再回顶上点日期也麻烦 → 跟聊天里那摞一样，两指往里捏也收起（第二根手指可能落在格子外，起点在 touchmove 里现量）
                         var d0=0,dist=function(t){return Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);};
@@ -40717,7 +40748,7 @@ body {
                         stack._unfold=unfold;stack._fold=fold;
                         count.textContent=((at[date]||0)+1)+' / '+items.length+' 张';word.textContent=items[at[date]||0].word;stack.dataset.current=at[date]||0;observer.observe(stack);
                     });
-                    if(!data.items.length) body.textContent='还没有单词图，生成后会自动收进来；图片箱里画的也在这里。';
+                    if(!visibleItems().length) body.textContent=onlyLiked?'还没有喜欢的图片，点图片上的爱心就能收进来。':'还没有单词图，生成后会自动收进来；图片箱里画的也在这里。';
                     viewPaint();if(activeDay)Array.from(body.querySelectorAll('.tww-stack')).find(function(stack){return stack.dataset.day===activeDay;})._unfold();
                 } catch(e) { body.textContent=e.message; }
             }
