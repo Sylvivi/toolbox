@@ -16055,8 +16055,11 @@ body {
         function histAbortable(promise,signal){return new Promise(function(resolve,reject){function stop(){reject(new DOMException('已停止','AbortError'));}if(signal){if(signal.aborted)return stop();signal.addEventListener('abort',stop,{once:true});}Promise.resolve(promise).then(resolve,reject).finally(function(){if(signal)signal.removeEventListener('abort',stop);});});}
         async function histJump(id){
             var r=histFind(id);if(!r){showToast('原消息已不在保存的记录里');return;}if(chatStreaming){showToast('等当前回复结束后再跳转');return;}
-            if(chatCurrentConvId!==r.conversation_id)await chatLoadConv(r.conversation_id);
-            var position=chatMessages.findIndex(function(m){return m.historyId===r.message_id;});if(position<0){showToast('原消息已不在保存的记录里');return;}chatRenderAllMessages();var target=document.querySelector('#chatMessages .chat-msg[data-idx="'+position+'"]');if(target){target.scrollIntoView({block:'center'});target.animate([{opacity:.35},{opacity:1}],{duration:700});}
+            if(chatCurrentConvId!==r.conversation_id)chatLoadConv(r.conversation_id,{historyJump:true});
+            var position=chatMessages.findIndex(function(m){return m.historyId===r.message_id;});if(position<0){showToast('原消息已不在保存的记录里');return;}
+            if(position<chatRenderStartIdx)chatRenderUpTo(position);else if(position>=chatRenderEndIdx)chatRenderDownTo(position);
+            await new Promise(function(resolve){requestAnimationFrame(function(){requestAnimationFrame(resolve);});});
+            var target=document.querySelector('#chatMessages .chat-msg[data-idx="'+position+'"]');if(target){target.scrollIntoView({block:'center'});target.animate([{opacity:.35},{opacity:1}],{duration:700});}
         }
         function histReferenceUI(root){
             if(!root||root.querySelector('.hist-source'))return;
@@ -18812,7 +18815,8 @@ body {
         }
 
         /* ===== 加载历史对话 ===== */
-        function chatLoadConv(id) {
+        function chatLoadConv(id, options) {
+            options=options||{};
             rdDiagLeave('loadConv:' + id);
             chatCleanEmptyConv();
             var list = chatGetHistory();
@@ -18913,11 +18917,12 @@ body {
                `_readerLastTop` 还是上一个会话的（几千 px）→ 判成「往上滑到顶」→ 前面补一章 →
                锚点下标错开两格 → 落到章首，再被当成新进度存下。readerOpenChapter 早就有这两句，这条路漏了。 */
             if (chatReaderMode) { _readerLastTop = 0; _readerAutoLoadSuppressUntil = Date.now() + 1000; }
+            if(options.historyJump)chatSkipNextAutoBottom=true;
             chatRenderAllMessages(true);
             // 阅读/翻译：渲染后回到上次阅读位置（覆盖默认的「滚到底」）
             // 逐帧收敛校正到 <1px；并在短延时、网络字体加载完后各补一轮——
             // 因为网络字体是异步到的，到了会让整篇行高变化、位置整体偏移，必须复位。
-            if (_hasReadingPos) {
+            if (_hasReadingPos&&!options.historyJump) {
                 var _restoreLoop = function() {
                     var tries = 0;
                     var step = function() {
