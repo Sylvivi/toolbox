@@ -7633,14 +7633,14 @@ body {
         /* 小图先走缩略图（2026-11-17 岚）。她：「图片同步起来有点慢」——实测服务器上聊天原图平均 2MB 多（PNG），
            新设备打开一段对话二十张图就要从美国拉四十多 MB；服务器早给每张存了 400 像素的 webp 缩略图（几十 KB），小卡片却直接取原图。
            → 本机有原图照旧用原图；没有就先取缩略图（存 genimg_th_<id>，跟原图分开，别当原图再传回去），点开看大图时才取原图（_drawOpenBig）。 */
-        function genImgShow(id, onNet) {   // onNet：要去云端取的时候先叫一声，卡片上好写「正在从云端取图…」
+        function genImgShow(id, onNet, localOnly) {   // 11-18 Codex：新图只查本机，旧图才去云端恢复。
             return new Promise(function(resolve) {
                 if (!_idb) { resolve(null); return; }
                 try {
                     var st = _idb.transaction('data', 'readonly').objectStore('data'), req = st.get('genimg_' + id);
                     req.onsuccess = function() {
                         if (req.result) { resolve({ url: req.result, thumb: false }); return; }
-                        if (!/^gi_/.test(id) || typeof translateWordImage !== 'function' || !bkSyncCfg()) { resolve(null); return; }
+                        if (localOnly || !/^gi_/.test(id) || typeof translateWordImage !== 'function' || !bkSyncCfg()) { resolve(null); return; }
                         var r2 = _idb.transaction('data', 'readonly').objectStore('data').get('genimg_th_' + id);
                         r2.onsuccess = function() {
                             if (r2.result) { resolve({ url: r2.result, thumb: true }); return; }
@@ -16243,8 +16243,9 @@ body {
         function chatDrawHydrate(root, auto) {   // 先找本机存过的图；没有：最新那条自动画，别的显示「点这里画出来」
             var ws = root.querySelectorAll('.chat-draw'); if (!ws.length) return;
             ws.forEach(function (w) { var id = w.getAttribute('data-draw'), img = w.querySelector('img'), ph = w.querySelector('.chat-draw-ph'), prompt = img.getAttribute('alt') || '';
+                if (_drawBusy[id]) { if (ph) { ph.onclick = null; ph.textContent = '🎨 正在画…'; } return; }
                 // 2026-11-17 她：「点开另一台设备，图慢慢同步过来，可我不知道它有没有在同步」→ 要去云端取的卡片先写「正在从云端取图…」，取不到才换成重试图标
-                genImgShow(id, function () { if (ph && !_drawBusy[id]) { ph.onclick = null; ph.textContent = '正在从云端取图…'; } }).then(function (r) { var url = r && r.url;
+                genImgShow(id, function () { if (ph && !_drawBusy[id]) { ph.onclick = null; ph.textContent = '正在从云端取图…'; } }, auto).then(function (r) { var url = r && r.url;
                     if (url) { if (!r.thumb) genImgCloudUpload(id, url, prompt); else img.setAttribute('data-thumb', '1'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
                     if (auto) chatDrawRun(w, prompt, true);
                     else if (ph && !_drawBusy[id]) { ph.onclick = null; chatDrawMissing(w, ph, prompt); }
