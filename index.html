@@ -16200,7 +16200,7 @@ body {
         var _drawJobsOk = null;
         function chatDrawJobsOk(cfg) {
             if (!bkSyncCfg() || !/^https:\/\//.test(cfg.baseUrl || '')) return Promise.resolve(false);
-            if (!_drawJobsOk) _drawJobsOk = translateWordApi('/capabilities').then(function (c) { return !!(c && c.chatJobs); }, function () { _drawJobsOk = null; return false; });
+            if (!_drawJobsOk) _drawJobsOk = translateWordApi('/capabilities', null, false, 8000).then(function (c) { return !!(c && c.chatJobs); }, function () { _drawJobsOk = null; return false; });
             return _drawJobsOk;
         }
         function chatDrawStatus(id, text, onclick) { document.querySelectorAll('.chat-draw[data-draw="' + id + '"] .chat-draw-ph').forEach(function (p2) { p2.textContent = text; p2.onclick = onclick ? function () { onclick(p2.parentNode); } : null; }); }
@@ -16212,7 +16212,7 @@ body {
             while (job.state === 'running') {
                 chatDrawStatus(id, '🎨 正在画 · 已等 ' + Math.max(0, Math.round(Date.now() / 1000 - job.created)) + ' 秒');
                 await new Promise(function (resolve) { setTimeout(resolve, miss ? 5000 : 3000); });
-                try { job = await translateWordApi('/job?id=' + encodeURIComponent(id)); miss = 0; }
+                try { job = await translateWordApi('/job?id=' + encodeURIComponent(id), null, false, 15000); miss = 0; }
                 catch (e) { if (e.status === 404 || ++miss >= 6) { e.lost = e.status !== 404; throw e; } }
             }
             if (job.state !== 'done') throw new Error(job.error || '没画成');
@@ -16233,7 +16233,7 @@ body {
             var id = w.getAttribute('data-draw'), ph = w.querySelector('.chat-draw-ph');
             if (!ph || _drawBusy[id]) return;
             if (!/^gi_d_/.test(id) || !bkSyncCfg()) { ph.onclick = null; chatDrawMissing(w, ph, prompt); return; }
-            translateWordApi('/job?id=' + encodeURIComponent(id)).then(function (job) {
+            translateWordApi('/job?id=' + encodeURIComponent(id), null, false, 15000).then(function (job) {
                 if (job.state === 'running') {
                     if (_drawBusy[id]) return; _drawBusy[id] = 1;
                     return chatDrawFollow(id, null, job).then(function (url) { chatDrawShow(id, url); }, function (e) { chatDrawFail(id, prompt, e); })
@@ -16251,11 +16251,14 @@ body {
             var cfg = chatDrawCfg();
             if (!cfg) { if (ph) ph.textContent = '🎨 没选聊天画图模型（设置 → 画图）'; return; }
             if (auto && _drawTried[id]) return;
-            _drawBusy[id] = 1; _drawTried[id] = 1; if (ph) { ph.textContent = '🎨 正在画…'; ph.onclick = null; }
+            _drawBusy[id] = 1; _drawTried[id] = 1; if (ph) { ph.textContent = '🎨 正在发出去…'; ph.onclick = null; }   // 后台收下以后才变成「正在画 · 已等 N 秒」，她分得清是真在画还是卡在路上
             var fullPrompt = chatDrawFullPrompt(prompt);
-            function direct() {
+            function direct() {   // 浏览器自己画也限时五分钟，免得网卡住时卡片一直「正在画…」
+                var ac = typeof AbortController === 'function' ? new AbortController() : null, tm = ac ? setTimeout(function () { ac.abort(); }, 300000) : 0;
                 return fetch(cfg.baseUrl + '/images/generations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.apiKey },
-                    body: JSON.stringify({ model: cfg.model, prompt: fullPrompt, n: 1, size: genImageSize() }) })
+                    body: JSON.stringify({ model: cfg.model, prompt: fullPrompt, n: 1, size: genImageSize() }), signal: ac ? ac.signal : undefined })
+                    .catch(function (e) { throw e && e.name === 'AbortError' ? new Error('等太久没回') : e; })
+                    .finally(function () { clearTimeout(tm); })
                     .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 80)); var d = (JSON.parse(t).data || [])[0] || {};
                         if (d.b64_json) return 'data:image/png;base64,' + d.b64_json; if (d.url) return _genUrlToDataURL(d.url); throw new Error('没给图'); }); })
                     .then(function (url) { return genImgPut(id, url, fullPrompt).then(function () { return url; }); });
@@ -16263,8 +16266,8 @@ body {
             chatDrawJobsOk(cfg).then(function (ok) {
                 if (!ok) return direct();
                 // 自动画（新回复、刚写完的回复）先问后台：已经在画、画过、刚失败过的都不重发，只有后台没这回事才发
-                var asked = auto ? translateWordApi('/job?id=' + encodeURIComponent(id)).catch(function (e) { if (e.status === 404) return null; throw e; }) : Promise.resolve(null);
-                return asked.then(function (job) { if (job) return chatDrawFollow(id, fullPrompt, job); return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } })
+                var asked = auto ? translateWordApi('/job?id=' + encodeURIComponent(id), null, false, 15000).catch(function (e) { if (e.status === 404) return null; throw e; }) : Promise.resolve(null);
+                return asked.then(function (job) { if (job) return chatDrawFollow(id, fullPrompt, job); return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } }, false, 30000)   // 超时了点「再试」也安全：后台按编号去重，收到过就不会画第二张
                     .then(function (job) { return chatDrawFollow(id, fullPrompt, job); },
                         function (e) { if (e.status === 400) return direct(); throw e; }); });   // 400＝后台还没收下这张（地址它连不了之类），浏览器自己画不会重复
             }).then(function (url) { chatDrawShow(id, url); }, function (e) { chatDrawFail(id, prompt, e); })
@@ -40483,12 +40486,19 @@ body {
                 + '<span class="tw-hint">点选组成词组，再点一次取消；每次生成一张。</span></div></div>';
         }
         function translateWordOn() { return localStorage.getItem('translate_wordpic_on') === '1'; }
-        async function translateWordApi(path, body, image) {
+        async function translateWordApi(path, body, image, ms) {
             var cfg = bkSyncCfg();
             if (!cfg) throw new Error('先在设置里连接书库同步，单词图会沿用同一个网盘连接');
             var opts = {headers:bkSyncHeaders(cfg, !!body)};
             if (body) { opts.method = 'POST'; opts.body = JSON.stringify(body); }
-            var r = await fetch(cfg.url + '/wordpics' + path, opts);
+            /* 11-18 岚：ms＝最多等几毫秒（只给聊天画图那几个小请求用）。她「没点它显示正在画，也没看见重试图标」——
+               后台一次请求都没收到，是手机网络卡住、fetch 一直挂着，卡片就永远停在「正在画…」。上传大图这类不传 ms，照旧不限时。 */
+            var timer = 0;
+            if (ms && typeof AbortController === 'function') { var ac = new AbortController(); opts.signal = ac.signal; timer = setTimeout(function () { ac.abort(); }, ms); }
+            var r;
+            try { r = await fetch(cfg.url + '/wordpics' + path, opts); }
+            catch (e) { if (e && e.name === 'AbortError') { var to = new Error('连接超时'); to.timeout = 1; throw to; } throw e; }
+            finally { clearTimeout(timer); }
             if (!r.ok) { var err = await r.json().catch(function() { return {}; }), ex = new Error(err.error || ('相册连接失败 ' + r.status)); ex.status = r.status; throw ex; }
             return image ? r.blob() : r.json();
         }
