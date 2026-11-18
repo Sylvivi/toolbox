@@ -40623,6 +40623,10 @@ body {
                         // 铺开时点某一张：抢在 chatDrawStack 的「点一下」前面接住（捕获阶段），别又当成点整摞
                         stack.addEventListener('click',function(e){if(!stack.classList.contains('open'))return;e.stopPropagation();var c=e.target.closest('.chat-draw');if(c&&c.parentNode===stack)big(Array.prototype.indexOf.call(stack.children,c));},true);
                         cap.addEventListener('click',fold);
+                        // 11-18 她：滑到下面再回顶上点日期也麻烦 → 跟聊天里那摞一样，两指往里捏也收起（第二根手指可能落在格子外，起点在 touchmove 里现量）
+                        var d0=0,dist=function(t){return Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);};
+                        stack.addEventListener('touchmove',function(e){if(e.touches.length!==2||!stack.classList.contains('open')){d0=0;return;}e.preventDefault();if(!d0){d0=dist(e.touches);return;}if(dist(e.touches)<d0*0.72){d0=0;fold();}},{passive:false});
+                        stack.addEventListener('touchend',function(e){if(e.touches.length<2)d0=0;},{passive:true});
                         chatDrawStack(stack,items.length,Math.min(at[date]||0,items.length-1),function(){unfold();},update);
                         count.textContent=((at[date]||0)+1)+' / '+items.length+' 张';word.textContent=items[at[date]||0].word;stack.dataset.current=at[date]||0;observer.observe(stack);
                     });
