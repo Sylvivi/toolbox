@@ -16143,10 +16143,12 @@ body {
             var start=text.indexOf('[历史工具:');if(start<0)return null;var begin=start+6,depth=0,quote=false,escape=false;
             for(var i=begin;i<text.length;i++){var ch=text[i];if(quote){if(escape)escape=false;else if(ch==='\\')escape=true;else if(ch==='"')quote=false;}else if(ch==='"')quote=true;else if(ch==='{')depth++;else if(ch==='}'&&--depth===0){if(text[i+1]!==']')continue;try{return {start:start,end:i+2,call:JSON.parse(text.slice(begin,i+1))};}catch(e){return {start:start,end:i+2,call:null};}}}return null;
         }
+        /* 11-19 岚（她点头）：回看目录原来每轮追加在她那句话后面——放最后模型最听、可能带偏平时的语气；走 Claude 原生时还会并进她那条消息，
+           下一轮那条就对不上了，前面整段聊天每轮按原价重算。→ 挪到开头那几条 system（人设、摘要）后面、聊天记录前面，每轮一样、缓存接得上 */
+        function histWithMenu(list,text){var copy=list.slice(),at=copy.findIndex(function(m){return m.role!=='system';});copy.splice(at<0?copy.length:at,0,{role:'system',content:text});return copy;}
         // 11-18：辅助只查证据，最终回答和原图输入交回主模型。
         async function histAssistStream(opts,context,helper){
-            var recent=context.sources||[],messages=opts.messages.slice();
-            messages.push({role:'system',content:HIST_MENU+(recent.length?'\n近期回看来源：'+JSON.stringify(recent)+'，可直接再读这些编号。':'')});
+            var recent=context.sources||[],messages=histWithMenu(opts.messages,HIST_MENU+(recent.length?'\n近期回看来源：'+JSON.stringify(recent)+'，可直接再读这些编号。':''));
             var encoder=new TextEncoder(),controller,reader,stopped=false,requests=0,toolCount=0,evidenceSize=0,imageCount=0;
             var tools={loaded:!!recent.length,allowed:new Set(recent),signal:opts.signal},evidence=[];
             var body=new ReadableStream({start:function(c){controller=c;},cancel:function(){stopped=true;if(reader)reader.cancel();}});
@@ -16219,7 +16221,7 @@ body {
         async function histOpenStream(opts,context){
             var helper=_chatResolveModelCfg(_chatGetModelCfg('chat_history_model'));
             if(helper&&helper.apiKey)return histAssistStream(opts,context,helper);
-            var recent=context.sources||[],messages=opts.messages.slice();messages.push({role:'system',content:HIST_MENU+(recent.length?'\n近期回看来源：'+JSON.stringify(recent)+'。可直接用 read_history 的 source_ids 或 view_history_images 的 image_ids 再读这些编号；其他查找先展开工具。':'')});
+            var recent=context.sources||[],messages=histWithMenu(opts.messages,HIST_MENU+(recent.length?'\n近期回看来源：'+JSON.stringify(recent)+'。可直接用 read_history 的 source_ids 或 view_history_images 的 image_ids 再读这些编号；其他查找先展开工具。':''));
             var encoder=new TextEncoder(),controller,reader,stopped=false;
             function emit(chunk){if(!stopped)controller.enqueue(encoder.encode('data: '+JSON.stringify(chunk)+'\n\n'));}
             var body=new ReadableStream({start:function(c){controller=c;},cancel:function(){stopped=true;if(reader)reader.cancel();}});
