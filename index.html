@@ -5127,6 +5127,7 @@ body {
         .gen-lightbox-prompt[hidden],.gen-lightbox-prompt-toggle[hidden]{display:none!important}
         /* 一摞里的图点开能左右切（2026-10-07 她要的）：手机左右划，电脑点两边箭头或按方向键 */
         .gen-lightbox-mask img.glb-anim { transition: transform .2s ease-out, opacity .2s; }
+        .gen-lightbox-mask.glb-enter > :not(img) { opacity: 0; }
         .gen-lightbox-n { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: rgba(255,255,255,.75); font-size: 12px; pointer-events: none; }
         .gen-lightbox-arr { display: none; position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: none; border-radius: 50%; background: rgba(255,255,255,.14); color: #fff; font-size: 22px; line-height: 44px; cursor: pointer; }
         .gen-lightbox-arr.l { left: 16px; } .gen-lightbox-arr.r { right: 16px; }
@@ -17568,7 +17569,10 @@ body {
         function genImgLightbox(dataURL, list, prompts, options) {
             options=options||{};var i=typeof options.index==='number'?options.index:Math.max(0,(list||[]).indexOf(dataURL));
             var mask = document.createElement('div');
-            mask.className = 'gen-lightbox-mask';
+            mask.className = 'gen-lightbox-mask glb-enter';
+            /* 11-19 岚：她「点开图的动效不是很稳定」——原来一点开整屏立刻八成黑、按钮全出来，图还没开始动（就是那一下「闪」）。
+               黑底和按钮先不出，等图解码好、跟着图一起淡进来（PhotoSwipe、medium-zoom 都是这样） */
+            mask.style.backgroundColor = 'rgba(0,0,0,0)';
             var img = document.createElement('img');
             img.style.visibility = 'hidden';
             img.src = dataURL;
@@ -17612,7 +17616,13 @@ body {
             [promptBtn, promptBox].forEach(function(el) { ['touchstart','touchmove','touchend'].forEach(function(type) { el.addEventListener(type, function(e) { e.stopPropagation(); }, {passive:true}); }); });
             mask._refreshFavorite=paintPrompt;mask.append(promptBtn, promptBox); paintPrompt();
             var closing=false, opening=false, entryDone=false, pendingImage=null, zoom=1, panX=0, panY=0, moving=false;
-            var reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+            var reduced=matchMedia('(prefers-reduced-motion: reduce)').matches, EASE='cubic-bezier(.4,0,.22,1)', hiddenNode=null, hiddenVis='';
+            // 飞的时候把页面上那张小图藏起来，不然半透明黑底底下会看到两张
+            function hideThumb(node){unhideThumb();if(node){hiddenNode=node;hiddenVis=node.style.visibility;node.style.visibility='hidden';}}
+            function unhideThumb(){if(hiddenNode){hiddenNode.style.visibility=hiddenVis;hiddenNode=null;}}
+            function chrome(show,d){var from=show?0:1,to=show?1:0;if(show){mask.classList.remove('glb-enter');mask.style.backgroundColor='';}
+                if(!d)return;mask.animate([{backgroundColor:'rgba(0,0,0,'+(.8*from)+')'},{backgroundColor:'rgba(0,0,0,'+(.8*to)+')'}],{duration:d,easing:EASE,fill:show?'backwards':'forwards'});
+                [].forEach.call(mask.children,function(c){if(c!==img)c.animate([{opacity:from},{opacity:to}],{duration:d,fill:show?'backwards':'forwards'});});}
             img.draggable=false;img.style.touchAction='none';mask.style.touchAction='none';
             function thumb(){return options.origin?options.origin(i):Array.from(document.querySelectorAll('img')).find(function(el){return !mask.contains(el)&&el.src===img.src&&el.getBoundingClientRect().width;});}
             function thumbFrame(){var node=thumb(),r=node&&node.isConnected&&node.getBoundingClientRect(),w=img.offsetWidth,h=img.offsetHeight;
@@ -17625,8 +17635,8 @@ body {
             function close(immediate) {
                 if(closing)return;closing=true;document.removeEventListener('keydown', onKey);
                 var frame=!immediate&&entryDone&&!reduced&&thumbFrame();
-                if(frame){img.classList.remove('glb-anim');img.animate([{transform:img.style.transform||'none',clipPath:'inset(0px round 8px)'},frame],{duration:160,easing:'cubic-bezier(.3,0,.3,1)',fill:'forwards'});mask.animate([{backgroundColor:'rgba(0,0,0,.8)'},{backgroundColor:'rgba(0,0,0,0)'}],{duration:160,fill:'forwards'});setTimeout(function(){mask.remove();},160);}
-                else mask.remove();
+                if(frame){hideThumb(thumb());img.classList.remove('glb-anim');img.animate([{transform:img.style.transform||'none',clipPath:'inset(0px round 8px)'},frame],{duration:220,easing:EASE,fill:'forwards'});chrome(false,220);setTimeout(function(){unhideThumb();mask.remove();},220);}
+                else {unhideThumb();mask.remove();}
             }
             function replaceReady(url,index){
                 if(closing||!mask.isConnected||index!==i)return;
@@ -17635,15 +17645,22 @@ body {
                 if(img.naturalWidth>1&&img.naturalHeight>1){img.style.width=img.offsetWidth+'px';img.style.height=img.offsetHeight+'px';}else img.style.width=img.style.height='';img.src=url;
             }
             mask._setImage=function(url){if(img.src===url)return;var index=i,ready=new Image();ready.onload=function(){replaceReady(url,index);};ready.src=url;};
+            function finishEntry(){entryDone=true;unhideThumb();if(closing)return;if(pendingImage){var value=pendingImage;pendingImage=null;replaceReady(value.url,value.index);}}
+            function enter(){
+                if(closing)return;
+                var frame=!reduced&&thumbFrame();
+                if(!frame){chrome(true,reduced?0:160);img.style.visibility='';if(!reduced)img.animate([{opacity:0},{opacity:1}],{duration:160,fill:'backwards'});finishEntry();return;}
+                img.style.width=img.offsetWidth+'px';img.style.height=img.offsetHeight+'px';hideThumb(thumb());
+                var animation=img.animate([frame,{transform:'none',clipPath:'inset(0px round 8px)'}],{duration:260,easing:EASE,fill:'backwards'});
+                chrome(true,260);img.style.visibility='';animation.finished.then(finishEntry,finishEntry);
+            }
+            /* 11-19 岚：第一次开大图，浏览器边飞边解码，手机上 180 毫秒只画得出两三帧（第二次开有缓存就顺）——忽好忽坏的根子。
+               先等解码完再起飞，最多等 0.6 秒；没解完也照飞，别让人干等 */
             img.addEventListener('load',function(){
                 if(opening||closing)return;opening=true;
-                var frame=!reduced&&thumbFrame();
-                function finishEntry(){entryDone=true;if(closing)return;if(pendingImage){var value=pendingImage;pendingImage=null;replaceReady(value.url,value.index);}}
-                if(!frame){img.style.visibility='';finishEntry();return;}
-                img.style.width=img.offsetWidth+'px';img.style.height=img.offsetHeight+'px';
-                var animation=img.animate([frame,{transform:'none',clipPath:'inset(0px round 8px)'}],{duration:180,easing:'cubic-bezier(.2,.75,.25,1)',fill:'backwards'});
-                img.style.visibility='';animation.finished.then(finishEntry,finishEntry);
+                (reduced||!img.decode?Promise.resolve():Promise.race([img.decode().catch(function(){}),new Promise(function(r){setTimeout(r,600);})])).then(enter);
             });
+            img.addEventListener('error',function(){if(opening||closing)return;opening=true;chrome(true,0);img.style.visibility='';finishEntry();});
             img.addEventListener('click',function(e){e.stopPropagation();if(swallow){swallow=false;return;}if(promptOpen){promptOpen=false;paintPrompt();return;}if(matchMedia('(hover: hover)').matches){zoom=zoom===1?2:1;panX=panY=0;img.classList.add('glb-anim');zoomPaint();}else close();});
             img.addEventListener('wheel',function(e){e.preventDefault();img.classList.remove('glb-anim');zoom=Math.max(1,Math.min(4,zoom*Math.exp(-e.deltaY*.002)));zoomPaint();},{passive:false});
             var mouseX=0,mouseY=0,mousePanX=0,mousePanY=0;
