@@ -15546,7 +15546,18 @@ body {
                 localStorage.removeItem(CHAT_STORE);
             }
             _chatHistCache = idbGet(CHAT_STORE) || [];
+            if (_chatHistCache.filter(histBumpFix).length) idbSet(CHAT_STORE, _chatHistCache);
             return _chatHistCache;
+        }
+        /* 11-19 岚：回看第一次给旧对话补编号时，把 22 段对话的 updated 全顶成 11-19 09:10（北京）并整段重推——对话列表按 updated 排，顺序全乱。
+           落在那两分钟里、最后一条消息又早于它的，改回最后一条消息的时间（不早于创建时间）。窗口是过去的固定时刻，以后的正常改动碰不到 */
+        var HIST_BUMP_FROM = 1795050540000, HIST_BUMP_TO = 1795050660000;
+        function histBumpBad(t) { return t >= HIST_BUMP_FROM && t <= HIST_BUMP_TO; }
+        function histBumpFix(c) {
+            if (!c || !histBumpBad(c.updated) || !Array.isArray(c.messages)) return false;
+            var last = 0; c.messages.forEach(function (m) { if (m && m.ts > last) last = m.ts; });
+            if (!last || last >= HIST_BUMP_FROM) return false;
+            c.updated = Math.max(last, c.created || 0); return true;
         }
         /* ===== 两天前的图片自动清掉（2026-09-12 她要的：「图占空间确实需要解决，可以两天一删」）=====
            她拍板**不分来源全清**（自动抓的和自己发的一样对待）。
@@ -15614,7 +15625,7 @@ body {
         }
         function chatSaveCurrentConv(forceDirty) {
             if (!chatCurrentConvId || chatMessages.length === 0) return;
-            if(histMessageIds(chatMessages))forceDirty=true;
+            histMessageIds(chatMessages);   // 11-19 岚：只补编号不算改动（原来补了就标脏顶时间，打开旧对话随手存一下就跳到最上面）
             var list = chatGetHistory();
             var found = false;
             for (var i = 0; i < list.length; i++) {
@@ -16018,8 +16029,9 @@ body {
             var saved=chatGetHistory(), tombs=_chatGetTombstones(), changed=false;
             var list=saved.filter(function(c){return c&&c.id&&!tombs[c.id];});
             if(chatCurrentConvId){var current=list.find(function(c){return c.id===chatCurrentConvId;});if(current)current.messages=chatMessages;else list.unshift({id:chatCurrentConvId,title:'当前对话',messages:chatMessages});}
-            list.forEach(function(c){if(histMessageIds(c.messages)){c._dirty=1;c.updated=Date.now();changed=true;}});
-            if(changed){chatSetHistory(saved);if(chatCurrentConvId)chatSaveCurrentConv(true);chatSyncPush();}
+            // 11-19 岚：编号由时间、角色、正文算出来，每台设备自己补都一样，不必推云端；别顶 updated（对话列表按它排）
+            list.forEach(function(c){if(histMessageIds(c.messages))changed=true;});
+            if(changed){chatSetHistory(saved);if(chatCurrentConvId)chatSaveCurrentConv();}
             return list;
         }
         function histPictures(m){
@@ -23614,7 +23626,7 @@ body {
                     // 关键：若云端这条记录「严格更新」（别的设备刚改过、本机还没拉到），不要用本机
                     // 较旧的时间戳把它盖回去——否则其它设备会以为这条没更新而拉不到新内容，表现为
                     // 「这台同步了、那台就丢了」的轮流丢失。直接保留云端条目即可。
-                    if (prev && (prev.updated || 0) > (c.updated || 0)) return;
+                    if (prev && (prev.updated || 0) > (c.updated || 0) && !histBumpBad(prev.updated)) return;
                     // 防缩水：云端消息更多且不比本地旧 → 保留云端清单条目（与上面不推 body 保持一致）。
                     if (_wouldShrink(c)) return;
                     // 置顶状态：仅当本地这条对话有未推送的改动(_dirty)时才以本地为准；
@@ -23684,6 +23696,7 @@ body {
                     if (local && local._dirty && (local.updated || 0) >= (cloud.updated || 0) && !cloudHasMore) return;
                     // 置顶状态轻量同步：直接从清单字段取，无需重新拉取整条对话
                     if (local && (!!local.pinned !== !!cloud.pinned)) { local.pinned = !!cloud.pinned; changed = true; }
+                    if (local && histBumpBad(cloud.updated) && (local.updated || 0) < HIST_BUMP_FROM && !cloudHasMore) return;
                     if (!local || (cloud.updated && cloud.updated > (local.updated || 0)) || cloudHasMore) {
                         toFetch.push(cloud.id);
                     }
@@ -23743,6 +23756,7 @@ body {
                             changed = true;
                         }
                     });
+                    if (localList.filter(histBumpFix).length) changed = true;
                     if (changed) {
                         localList.sort(function(a, b) { return (b.updated || 0) - (a.updated || 0); });
                         chatSetHistory(localList);
