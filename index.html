@@ -5078,13 +5078,12 @@ body {
         .cds .cds-n { position: absolute; right: -6px; top: -8px; z-index: 200; background: var(--accent); color: #fff; font-size: 11px; border-radius: 10px; padding: 1px 7px; pointer-events: none; }
         /* 2026-10-07 她：展开后三张一排、四张也一排 → 按张数分列（两张两列、三张三列、四张四列，五张起三列折行）。气泡是按内容撑开的，宽度给死值不用百分比 */
         .cds.open { width: min(calc(100vw - 40px), 440px); height: auto; margin-left: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; touch-action: pan-y; }   /* pan-y：两指捏交给我们收起，不让浏览器拿去缩放页面 */
-        .cds.open[data-n="2"] { grid-template-columns: repeat(2, 1fr); width: min(calc(100vw - 40px), 340px); }
+        .cds.open[data-n="2"] { grid-template-columns: repeat(2, 1fr); width: 306px; max-width: calc(100% - 12px); margin-left: 12px; }   /* 11-19 岚：她「两张图展开和堆叠会有尺寸变化、旁边文字闪」——原来展开后每张变 167×223、往左挪 12px，下文被推下 23px。两张就按摞着的 150×200、同一起点并排 */
         .cds.open[data-n="4"] { grid-template-columns: repeat(4, 1fr); }
-        .cds.open > .chat-draw { position: relative; inset: auto; width: auto; min-width: 0; aspect-ratio: 3 / 4; border-radius: 8px; transform: none !important; opacity: 1 !important; z-index: auto !important; }
+        .cds.open > .chat-draw { position: relative; inset: auto; width: auto; min-width: 0; aspect-ratio: 3 / 4; border-radius: 8px; transform: none !important; opacity: 1 !important; z-index: var(--cz, auto) !important; }   /* --cz：展开滑动那一下保住摞着时谁压谁 */
         /* 2026-10-07 她：收起「手机用两指捏、电脑用角标」→ 下面那行「收起」字拿掉；电脑上展开后角标还在、变成「收起」；手机上展开后没有角标，两指往里捏收回去 */
         .cds.open .cds-n { display: none; }
         @media (hover: hover) and (pointer: fine) { .cds.open .cds-n { display: block; pointer-events: auto; cursor: pointer; } }
-        .cds.open.folding > .chat-draw { transition: transform .18s ease-in, opacity .18s; transform: scale(.82) !important; opacity: 0 !important; }
         .chat-draw .chat-gen-img { max-width: min(60%, 240px); border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
         .chat-draw .chat-gen-ph { width: min(60vw, 240px); max-width: 100%; min-width: 0; min-height: 150px; box-sizing: border-box; padding: 16px 12px; }
         /* 11-18 她：单张按原图比例太高，要跟一摞的首图一样 150×200 卡片，点开看原图；画的时候占位也同样大，免得出图时跳一下 */
@@ -16483,14 +16482,31 @@ body {
             items.forEach(function (it, k) { html = html.replace(new RegExp('(<p>)?\\s*@@DRAW' + k + '@@\\s*(</p>)?'), k === 0 ? stackH : ''); });
             return html;
         }
+        /* 11-19 岚：她「两张图展开和堆叠会有尺寸变化、文字闪」「混搭要尽可能丝滑」——原来展开时后面那张一下闪到右边，收起是先全淡没再整摞冒出来。
+           → 记下每张卡变之前的样子，变完用 translate/rotate/scale（不跟 transform:none !important 打架）从旧样子滑到新位置；整摞高度变了也一起过渡 */
+        function cdsSnap(el) { var r = el.getBoundingClientRect();
+            return { h: el.offsetHeight, cards: [].map.call(el.querySelectorAll(':scope > .chat-draw'), function (c) { var cs = getComputedStyle(c);
+                return { x: r.left + c.offsetLeft + c.offsetWidth / 2, y: r.top + c.offsetTop + c.offsetHeight / 2, w: c.offsetWidth, m: new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform), o: +cs.opacity, z: cs.zIndex }; }) }; }
+        function cdsFlip(el, b) {
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            // 卡片自带 transform 的 CSS 过渡，状态一变它先跑起来（过渡压得过 !important），量到的还是旧样子 → 先关掉再量
+            el.querySelectorAll(':scope > .chat-draw').forEach(function (c) { c.style.transition = 'none'; });
+            var a = cdsSnap(el), D = 300, E = 'cubic-bezier(.2,.7,.3,1)';
+            if (Math.abs(b.h - a.h) > 1) el.animate([{ height: b.h + 'px' }, { height: a.h + 'px' }], { duration: D, easing: E });
+            [].forEach.call(el.querySelectorAll(':scope > .chat-draw'), function (c, k) { var p = b.cards[k], q = a.cards[k]; if (!p || !q || !q.w || !p.w) return;
+                var L = new DOMMatrix([p.m.a, p.m.b, p.m.c, p.m.d, 0, 0]).scale(p.w / q.w).multiply(new DOMMatrix([q.m.a, q.m.b, q.m.c, q.m.d, 0, 0]).inverse()),
+                    tx = p.x - q.x + p.m.e - (L.a * q.m.e + L.c * q.m.f), ty = p.y - q.y + p.m.f - (L.b * q.m.e + L.d * q.m.f);
+                if (p.z !== 'auto') c.style.setProperty('--cz', p.z);
+                var an = c.animate([{ translate: tx + 'px ' + ty + 'px', rotate: Math.atan2(L.b, L.a) + 'rad', scale: String(Math.hypot(L.a, L.b)), opacity: p.o }, { translate: '0px 0px', rotate: '0rad', scale: '1', opacity: q.o }], { duration: D, easing: E });
+                an.onfinish = an.oncancel = function () { c.style.transition = ''; c.style.removeProperty('--cz'); }; }); }
         function chatDrawStacks(root) {
             root.querySelectorAll('.cds').forEach(function (el) { if (el._stk) return; el._stk = 1; var cards = el.querySelectorAll('.chat-draw');
                 var badge = el.querySelector('.cds-n'), label = badge ? badge.textContent : '';
-                chatDrawStack(el, cards.length, 0, function () { el.classList.add('open'); el.querySelectorAll('.chat-draw').forEach(function (c) { c.style.transform = ''; }); if (badge) badge.textContent = '收起'; }, null);
+                chatDrawStack(el, cards.length, 0, function () { if (el.classList.contains('open')) return; var b = cdsSnap(el); el.classList.add('open'); el.querySelectorAll('.chat-draw').forEach(function (c) { c.style.transform = ''; }); if (badge) badge.textContent = '收起'; cdsFlip(el, b); }, null);
                 function fold() {
-                    if (!el.classList.contains('open') || el._folding) return; el._folding = 1; el.classList.add('folding');
-                    setTimeout(function () { el.classList.remove('open', 'folding'); el._folding = 0; if (badge) badge.textContent = label; el._stk = 0;
-                        var nn = el.cloneNode(true); el.parentNode.replaceChild(nn, el); chatDrawHydrate(nn.parentNode, false); chatDrawStacks(nn.parentNode); }, 180);
+                    if (!el.classList.contains('open') || !el.parentNode) return; var b = cdsSnap(el);
+                    el.classList.remove('open'); if (badge) badge.textContent = label; el._stk = 0;
+                    var nn = el.cloneNode(true); el.parentNode.replaceChild(nn, el); chatDrawHydrate(nn.parentNode, false); chatDrawStacks(nn.parentNode); cdsFlip(nn, b);
                 }
                 // 电脑：展开后点角标收起
                 if (badge) badge.addEventListener('click', function (e) { if (!el.classList.contains('open')) return; e.stopPropagation(); fold(); });
