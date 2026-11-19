@@ -16497,6 +16497,10 @@ body {
             if (items.length < 2) { items.forEach(function (it, k) { html = html.replace(new RegExp('(<p>)?\\s*@@DRAW' + k + '@@\\s*(</p>)?'), chatDrawHtml(it)); }); return html; }
             var stackH = '<div class="cds" data-n="' + items.length + '">' + items.map(chatDrawHtml).join('') + '<span class="cds-n">' + items.length + ' 张</span></div>';
             items.forEach(function (it, k) { html = html.replace(new RegExp('(<p>)?\\s*@@DRAW' + k + '@@\\s*(</p>)?'), k === 0 ? stackH : ''); });
+            /* 11-19 岚：她截图「图后面那段文字跟下一句隔得太宽」——后几张并进第一摞后，原位置前后的空行（renderText 给的空白块）还留着：
+               夹在两段中间就成了两三个空白块叠一起，在末尾就是一截白。→ 连着的空白块收成一个普通段距，末尾的直接去掉 */
+            var GAP = '<div style="height:[\\d.]+em;?"></div>';
+            html = html.replace(new RegExp('(?:\\s*' + GAP + '){2,}', 'g'), '\n<div style="height:0.5em"></div>').replace(new RegExp('(?:\\s*' + GAP + ')+\\s*$'), '');
             return html;
         }
         /* 11-19 岚：她「两张图展开和堆叠会有尺寸变化、文字闪」「混搭要尽可能丝滑」——原来展开时后面那张一下闪到右边，收起是先全淡没再整摞冒出来。
