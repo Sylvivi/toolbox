@@ -19529,7 +19529,7 @@ body {
                 var _cap = _gm.caption ? '<div class="chat-gen-cap">' + esc(_gm.caption) + '</div>' : '';
                 bubble.innerHTML = '<div class="chat-gen-wrap"><img class="chat-gen-img" data-genimg="' + _gm.imgId + '" alt="' + esc(_gm.prompt || '') + '" style="display:none"><div class="chat-gen-ph">🎨 生成中…</div><button class="chat-gen-del" title="删除这张图">✕</button></div>' + _cap;
                 var _delBtn = bubble.querySelector('.chat-gen-del');
-                if (_delBtn && typeof msgIdx === 'number') _delBtn.onclick = function (e) { e.stopPropagation(); if (confirm('删除这张图？')) chatSheetDelete(msgIdx); };
+                if (_delBtn && typeof msgIdx === 'number') _delBtn.onclick = function (e) { e.stopPropagation(); if (confirm('删除这张图？')) chatSheetDelete(_liveMsgIdx(div, msgIdx)); };
                 if (typeof genImgHydrate === 'function') genImgHydrate(bubble);
                 div.appendChild(bubble);
                 return div;
@@ -19664,7 +19664,7 @@ body {
                 var moreBtn = document.createElement('button');
                 moreBtn.className = 'chat-more-btn';
                 moreBtn.textContent = '⋯';
-                moreBtn.onclick = function(e) { e.stopPropagation(); chatShowSheet(msgIdx); };
+                moreBtn.onclick = function(e) { e.stopPropagation(); chatShowSheet(_liveMsgIdx(div, msgIdx)); };   // 现读编号，见 _liveMsgIdx
                 div.appendChild(moreBtn);
             }
             return div;
@@ -41717,6 +41717,11 @@ body {
         var TB_SCISSORS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>';
         var TB_DELETE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>';
 
+        /* ⚠️11-26 岚：她「删上一条的时候总会莫名其妙把下一条删了」。病根：⋯ 按钮、底部工具栏（删除/截断/收藏）、图上的删除钮
+           都在建这条消息时把编号 msgIdx 关进了闭包；chatSheetDelete 删掉一条后只把 DOM 上的 data-idx 往前挪一位，闭包里的数没变
+           → 再删后面任何一条，用的都是旧编号＝它下一条（她那晚丢了两条 AI 回复，红衣服那句也是这么没的）。
+           → 点的时候现读这条消息 DOM 上的 data-idx，读不到才用建的时候那个。 */
+        function _liveMsgIdx(el, fb) { var r = el && el.closest ? el.closest('.chat-msg') : null, v = r ? parseInt(r.getAttribute('data-idx'), 10) : NaN; return isNaN(v) ? fb : v; }
         function chatBuildToolbar(msgIdx, text, isLastAi) {
             var bar = document.createElement('div');
             bar.className = 'chat-toolbar';
@@ -41762,7 +41767,7 @@ body {
                         clearTimeout(timer);
                         confirming = false;
                         btn.classList.remove('confirm');
-                        chatSheetTruncate(msgIdx);
+                        chatSheetTruncate(_liveMsgIdx(bar, msgIdx));
                     }
                 };
                 bar.appendChild(btn);
@@ -41775,7 +41780,7 @@ body {
                 btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>';
                 btn.onclick = function(e) {
                     e.stopPropagation();
-                    chatSaveAsSnip(msgIdx);
+                    chatSaveAsSnip(_liveMsgIdx(bar, msgIdx));
                     btn.innerHTML = TB_CHECK;
                     btn.classList.add('copied');
                     setTimeout(function() { btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>'; btn.classList.remove('copied'); }, 1500);
@@ -41799,7 +41804,7 @@ body {
                         clearTimeout(timer);
                         confirming = false;
                         btn.classList.remove('confirm');
-                        chatSheetDelete(msgIdx);
+                        chatSheetDelete(_liveMsgIdx(bar, msgIdx));
                     }
                 };
                 bar.appendChild(btn);
