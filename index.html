@@ -5045,6 +5045,8 @@ body {
            ⚠️她把手机发热当硬约束，见记忆 phone-heat-is-hard-constraint。
            ⚠️固定 90×90 + object-fit:cover 才是「九宫格」那个观感（长图会裁中间一段）——
              裁了不要紧，**点一下能看全图**（下面那个全局委托）。 */
+        /* 11-26 岚：滑出屏幕的九宫格先不画（content-visibility），滑回来再画；固定 90px 高，占位不会跳 */
+        .chat-user-imgs { content-visibility: auto; contain-intrinsic-size: auto 90px; }
         .chat-bubble img.chat-user-img {
             width: 90px; height: 90px; object-fit: cover; cursor: pointer;
             border-radius: 8px;
@@ -16416,7 +16418,7 @@ body {
             return { text: t, items: items };
         }
         function chatDrawHtml(it) {
-            return '<div class="chat-gen-wrap chat-draw" data-draw="' + it.id + '"' + (it.edit ? ' data-edit="1" data-src="' + esc(it.sel || '') + '"' : '') + '><img class="chat-gen-img" data-drawimg="' + it.id + '" alt="' + esc(it.prompt) + '" style="display:none">'
+            return '<div class="chat-gen-wrap chat-draw" data-draw="' + it.id + '"' + (it.edit ? ' data-edit="1" data-src="' + esc(it.sel || '') + '"' : '') + '><img class="chat-gen-img" decoding="async" data-drawimg="' + it.id + '" alt="' + esc(it.prompt) + '" style="display:none">'
                 + '<div class="chat-gen-ph chat-draw-ph">' + (it.edit ? '🖌️ 改图：' : '🎨 ') + esc(it.prompt.slice(0, 40)) + (it.prompt.length > 40 ? '…' : '') + '</div></div>';
         }
         /* 一摞照片：照搬汐给夏娃照片墙写的那份（规则是从 Wren036/PhotoStack 量出来的，代码是汐自己写的）——永远露三张、手指拨动跟手翻、过半或快甩翻一张、到头弹一小段。点一下＝onTap。 */
@@ -16549,14 +16551,62 @@ body {
                 while (isGap(b.previousElementSibling)) b.previousElementSibling.remove();
                 while (isGap(b.nextElementSibling)) b.nextElementSibling.remove(); });
         }
+        /* ===== 聊天里的图只放小图（11-26 岚）=====
+           她：「图片比较多的对话里上下拉动会卡」。量过「闲聊261115」：她发的 13 张（720~1600px），AI 改出来的 12 张（1000~1500px），
+           聊天里却只显示 90px（她发的九宫格）/240px（AI 画的）——每次滑动、窗口化重画都要把二十几张大图整张解码再缩小，最吃力。
+           → 显示用一张缩小过的（长边 800px，九宫格短边 300px，按手机 3 倍屏够清楚），**原图一张不动**：
+             · AI 画的：卡片打 data-thumb="1"，点开大图走原来那套「先用手上的小图开、后台 genImgGet 取原图换上」；
+             · 她发的：小图只是显示用，原图挂在 _uimgFull（按 data-uk 取），点开、改图、认图都读 _imgFullSrc，别再读 src。
+           小图只缓存在内存里（这一次打开有效）：生成一张要解码一次原图，以后滑动、重画都直接用小图。 */
+        var _thumbCache = new Map(), _thumbBusy = new Map(), _uimgFull = new Map();
+        function _thumbKey(url) { return url.length + ':' + url.slice(-48); }
+        function _makeThumb(url, maxSide, minSide) {
+            var k = _thumbKey(url) + '|' + (maxSide || 0) + '|' + (minSide || 0);
+            if (_thumbCache.has(k)) return Promise.resolve(_thumbCache.get(k));
+            if (_thumbBusy.has(k)) return _thumbBusy.get(k);
+            var pr = new Promise(function (res) {
+                var im = new Image(); im.decoding = 'async';
+                im.onload = function () {
+                    var w = im.naturalWidth, h = im.naturalHeight, sc = 1;
+                    if (minSide) sc = Math.min(1, minSide / Math.min(w, h)); else sc = Math.min(1, maxSide / Math.max(w, h));
+                    if (sc > 0.8 || !w || !h) { res(url); return; }   // 本来就不大，不折腾
+                    try {
+                        var c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+                        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+                        var t = c.toDataURL('image/jpeg', 0.86); res(t.length < url.length ? t : url);
+                    } catch (e) { res(url); }
+                };
+                im.onerror = function () { res(url); };
+                im.src = url;
+            }).then(function (t) { _thumbCache.set(k, t); _thumbBusy.delete(k); return t; });
+            _thumbBusy.set(k, pr); return pr;
+        }
+        function _thumbNow(url, maxSide, minSide) { return _thumbCache.get(_thumbKey(url) + '|' + (maxSide || 0) + '|' + (minSide || 0)); }
+        // AI 画的图放进卡片：有小图直接用，没有先放原图、小图做好了再换；都打 data-thumb，点开会去取原图
+        function _drawSetSrc(img, url) {
+            if (!/^data:image\//.test(url)) { img.src = url; return; }
+            var t = _thumbNow(url, 800);
+            if (t) { img.src = t; if (t !== url) img.setAttribute('data-thumb', '1'); return; }
+            img.src = url;
+            _makeThumb(url, 800).then(function (t2) { if (t2 !== url && img.getAttribute('src') === url) { img.src = t2; img.setAttribute('data-thumb', '1'); } });
+        }
+        // 她发的图：HTML 里先给小图（有的话），原图记在 _uimgFull
+        function _uimgSrc(url) { var k = _thumbKey(url); _uimgFull.set(k, url); return { k: k, src: _thumbNow(url, 0, 300) || url }; }
+        function _uimgThumbify(root) {
+            (root || document).querySelectorAll('img.chat-user-img[data-uk]').forEach(function (img) {
+                var full = _uimgFull.get(img.dataset.uk); if (!full || img.getAttribute('src') !== full || !/^data:image\//.test(full)) return;
+                _makeThumb(full, 0, 300).then(function (t) { if (t !== full && img.getAttribute('src') === full) img.src = t; });
+            });
+        }
+        function _imgFullSrc(x) { return (x && x.dataset && x.dataset.uk && _uimgFull.get(x.dataset.uk)) || (x && x.getAttribute('src')); }
         // 11-18 Codex：按当前对话的消息顺序看图，翻到哪张才取那张原图。
         function chatOpenImages(clicked) {
             var root=document.getElementById('chatMessages');if(!root||!root.contains(clicked))return false;
             var entries=[], used=new Set(), nodes=Array.from(root.querySelectorAll('img.chat-gen-img, img.chat-user-img'));
             function add(id,url,prompt,msgIdx){
-                var node=nodes.find(function(x){var row=x.closest('.chat-msg'),w=x.closest('.chat-draw');return !used.has(x)&&row&&Number(row.dataset.idx)===msgIdx&&(id?(x.dataset.drawimg||x.dataset.genimg||(w&&w.dataset.draw))===id:x.getAttribute('src')===url);});
+                var node=nodes.find(function(x){var row=x.closest('.chat-msg'),w=x.closest('.chat-draw');return !used.has(x)&&row&&Number(row.dataset.idx)===msgIdx&&(id?(x.dataset.drawimg||x.dataset.genimg||(w&&w.dataset.draw))===id:_imgFullSrc(x)===url);});
                 if(node)used.add(node);
-                entries.push({id:id,url:node&&node.getAttribute('src')||url,prompt:prompt||'',node:node,msgIdx:msgIdx});
+                entries.push({id:id,url:node&&(id?node.getAttribute('src'):_imgFullSrc(node))||url,prompt:prompt||'',node:node,msgIdx:msgIdx});
             }
             chatMessages.forEach(function(msg,idx){
                 if(msg.genImage){add(msg.imgId,'',msg.prompt,idx);return;}
@@ -16566,7 +16616,7 @@ body {
                 if(msg.role==='assistant')chatDrawExtract(text,idx).items.forEach(function(it){add(it.id,'',it.prompt,idx);});
                 (msg.wordPictures||[]).forEach(function(pic){add(pic.id,'',pic.prompt,idx);});
             });
-            nodes.forEach(function(node){if(used.has(node))return;var w=node.closest('.chat-draw'),id=node.dataset.drawimg||node.dataset.genimg||(w&&w.dataset.draw);entries.push({id:id,url:node.getAttribute('src'),prompt:node.alt||'',node:node});});
+            nodes.forEach(function(node){if(used.has(node))return;var w=node.closest('.chat-draw'),id=node.dataset.drawimg||node.dataset.genimg||(w&&w.dataset.draw);entries.push({id:id,url:id?node.getAttribute('src'):_imgFullSrc(node),prompt:node.alt||'',node:node});});
             var start=entries.findIndex(function(it){return it.node===clicked;});if(start<0)return false;
             var blank='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==',list=entries.map(function(it,k){return it.url||blank+'#chat-'+k;}),prompts=entries.map(function(it){return /^(生成的插图|插图)$/.test(it.prompt)?'':it.prompt;});
             function full(k){var it=entries[k];if(!it.id)return Promise.resolve(list[k]);if(!it.full)it.full=genImgGet(it.id).then(function(url){if(!url){it.full=null;throw new Error('暂未取到原图，请稍后重试');}it.ready=true;list[k]=url;if(it.node&&it.node.isConnected){it.node.src=url;it.node.removeAttribute('data-thumb');}return url;},function(e){it.full=null;throw e;});return it.full;}
@@ -16609,7 +16659,7 @@ body {
         }
         function chatDrawStatus(id, text, onclick) { document.querySelectorAll('.chat-draw[data-draw="' + id + '"] .chat-draw-ph').forEach(function (p2) { p2.textContent = text; p2.onclick = onclick ? function () { onclick(p2.parentNode); } : null; }); }
         function chatDrawShow(id, url) { document.querySelectorAll('.chat-draw[data-draw="' + id + '"]').forEach(function (w) { var im = w.querySelector('img'), p2 = w.querySelector('.chat-draw-ph');
-            im.src = url; im.style.display = ''; _drawOpenBig(im, url); if (p2) p2.remove(); }); }
+            _drawSetSrc(im, url); im.style.display = ''; _drawOpenBig(im, url); if (p2) p2.remove(); }); }
         // 跟着后台的任务等到画完：只查不发。网断了多试几次，还不行就停下等她点（点了也只是接着查）
         async function chatDrawFollow(id, prompt, job) {
             var miss = 0;
@@ -16737,7 +16787,7 @@ body {
                     if (_drawBusy[w.dataset.draw]) return;
                     ph.textContent = '查找中…';
                     var url = await genImgGet(w.dataset.draw);
-                    if (url) { var img = w.querySelector('img'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); genImgCloudUpload(w.dataset.draw, url, prompt); ph.remove(); return; }
+                    if (url) { var img = w.querySelector('img'); _drawSetSrc(img, url); img.style.display = ''; _drawOpenBig(img, url); genImgCloudUpload(w.dataset.draw, url, prompt); ph.remove(); return; }
                     if (confirm('暂未找到原图。重新生成会再次调用画图模型，继续吗？')) chatDrawRun(w, prompt, false);
                     else chatDrawMissing(w, ph, prompt);
                 });
@@ -16752,7 +16802,7 @@ body {
                 if (_drawBusy[id]) { if (ph) { ph.onclick = null; ph.textContent = '🎨 正在画…'; } return; }
                 // 2026-11-17 她：「点开另一台设备，图慢慢同步过来，可我不知道它有没有在同步」→ 要去云端取的卡片先写「正在从云端取图…」，取不到才换成重试图标
                 genImgShow(id, function () { if (ph && !_drawBusy[id]) { ph.onclick = null; ph.textContent = '正在从云端取图…'; } }, auto).then(function (r) { var url = r && r.url;
-                    if (url) { if (!r.thumb) genImgCloudUpload(id, url, prompt); else img.setAttribute('data-thumb', '1'); img.src = url; img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
+                    if (url) { if (!r.thumb) { genImgCloudUpload(id, url, prompt); _drawSetSrc(img, url); } else { img.setAttribute('data-thumb', '1'); img.src = url; } img.style.display = ''; _drawOpenBig(img, url); if (ph) ph.remove(); return; }
                     if (auto) chatDrawRun(w, prompt, true);
                     else if (ph && !_drawBusy[id]) chatDrawAsk(w, prompt);
                 }); });
@@ -16787,7 +16837,7 @@ body {
         document.addEventListener('click', function (e) {
             var t = e.target;
             if (t && t.tagName === 'IMG' && t.classList && t.classList.contains('chat-user-img') && t.src) {
-                if(!chatOpenImages(t))genImgLightbox(t.src);
+                if(!chatOpenImages(t))genImgLightbox(_imgFullSrc(t) || t.src);
             }
         });
 
@@ -19580,9 +19630,9 @@ body {
                            ⚠️_userTextWithFileCards 内部已经 esc 过并包了 pre-wrap 的 div，
                              这里别再 esc 一遍，会把标签转义成可见字符。 */
                         if (_displayText[k].type === 'text') ihTxt += _userTextWithFileCards(_displayText[k].text);
-                        else if (_displayText[k].type === 'image_url') ih += '<img class="chat-user-img" loading="lazy" decoding="async" src="' + _displayText[k].image_url.url + '">';
+                        else if (_displayText[k].type === 'image_url') { var _us = _uimgSrc(_displayText[k].image_url.url); ih += '<img class="chat-user-img" loading="lazy" decoding="async" data-uk="' + _us.k + '" src="' + _us.src + '">'; }   // 11-26：九宫格先给小图，原图在 _uimgFull
                     }
-                    bubble.innerHTML = (ih ? '<div class="chat-user-imgs">' + ih + '</div>' : '') + ihTxt;
+                    bubble.innerHTML = (ih ? '<div class="chat-user-imgs">' + ih + '</div>' : '') + ihTxt; if (ih) _uimgThumbify(bubble);
                     /* ⚠️带图的气泡要放宽：默认 max-width:80%，在 360px 的屏上约 265px，
                        而三张图需要 278px（3×90+2×4）——**就差这十几个像素**，
                        第三张被挤到下一行，她报「变成一行两张图片了」。 */
@@ -24082,7 +24132,7 @@ body {
                     jobs.push(_heicJobs[k].then(function (jpg) {
                         if (c.image_url.url !== old) return 0;
                         c.image_url.url = jpg;
-                        document.querySelectorAll('img.chat-user-img').forEach(function (im) { if (im.getAttribute('src') === old) im.setAttribute('src', jpg); });
+                        document.querySelectorAll('img.chat-user-img').forEach(function (im) { if (_imgFullSrc(im) === old) { if (im.dataset.uk) _uimgFull.set(im.dataset.uk, jpg); im.setAttribute('src', jpg); } });
                         return 1;
                     }, function () { delete _heicJobs[k]; return 0; }));
                 });
