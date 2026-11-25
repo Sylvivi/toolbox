@@ -16352,7 +16352,8 @@ body {
            · 她要图时，模型在回复里单独写一行 [画图:画面描述]；显示时换成图，图按「这条消息＋描述」算编号存本机 IDB（genImgPut）。
            · ⚠️图片用 data-drawimg 不用 data-genimg：genImgHydrate（老生图功能的）会抢着认 data-genimg，本机没有就把占位改成「此图仅存于生成它的设备」，把「点这里画出来」盖掉（她 10-06 截图）。
            · 只有最新那条回复会自动画（刚回完的）；翻到以前的、或别的设备同步来的，显示「点这里画出来」，免得一打开旧对话就把额度全花掉。 */
-        var CHAT_DRAW_RULE = '【画图】你能给她画图：只有她明确要图的时候（让你画、要张图、想看看长什么样），在回复里单独一行写 [画图:画面描述]，程序会照这段描述画出来给她看。描述写清主体、场景、动作、构图、风格和氛围，具体可画，一两句话就够；她想看几张就画几张，一般一到四张，每张单独一行（两张以上会叠成一摞给她翻）。她没要图就别写这个标记，也别说「我给你画一张」之类报幕的话，直接画就行。';
+        var CHAT_DRAW_RULE = '【画图】你能给她画图：只有她明确要图的时候（让你画、要张图、想看看长什么样），在回复里单独一行写 [画图:画面描述]，程序会照这段描述画出来给她看。描述写清主体、场景、动作、构图、风格和氛围，具体可画，一两句话就够；她想看几张就画几张，一般一到四张，每张单独一行（两张以上会叠成一摞给她翻）。她没要图就别写这个标记，也别说「我给你画一张」之类报幕的话，直接画就行。'
+            + '她发了图片、要你在那张图上改（换风格、改成照片、换背景、加减东西、把几张拼一起），就单独一行写 [改图:修改要求]，程序会把她最近发的那几张图连同这段要求一起交给画图模型；要求写清改成什么样、哪些要原样保留。';
         // 去 AI 味：照夏娃 eve_image_patch 的 DEF_POS / DEF_NEG（她 10-06 要的）。存 chat_draw_pos / chat_draw_neg，没存过用默认；清空＝不加
         var DRAW_POS_DEF = '这是一张用手机随手拍下来的真实照片，不是CG、不是渲染图、不是精修图。皮肤是真实的皮肤：干净细腻、有自然的光泽和质感，不是磨皮也不是塑料感。光线就是当时环境里的自然光，构图随手、不刻意。';
         var DRAW_NEG_DEF = 'CGI, 3D render, anime, illustration, airbrushed skin, plastic skin, oversaturated, watermark, text, distorted anatomy, extra limbs, extra fingers, unrealistic body proportions';
@@ -16405,17 +16406,17 @@ body {
             return desc + (pos ? '\n\n' + pos : '') + (neg ? '\n\nAvoid: ' + neg : '');
         }
         function chatDrawCfg() { try { return _chatResolveModelCfg(_chatGetModelCfg('chat_draw_model')); } catch (e) { return null; } }
-        var DRAW_RE = /[\[【]\s*画图\s*[:：]\s*([^\]】]{2,600}?)\s*[\]】]/g;
+        var DRAW_RE = /[\[【]\s*(画图|改图)\s*[:：]\s*([^\]】]{2,600}?)\s*[\]】]/g;   // 11-26 岚：加「改图」＝拿她最近发的图照着改（/images/edits）
         function _drawHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); }
         function chatDrawExtract(text, msgIdx) {   // → { text: 换成占位符的文字, items: [{id, prompt}] }
             // ⚠️编号只按描述算：流式刚结束那次（chatRenderStreamFinal）还拿不到消息编号，两边算的必须一样，不然同一张图画两次
             var items = [];
-            var t = String(text || '').replace(DRAW_RE, function (_, p) { var id = 'gi_d_' + _drawHash(p.trim()); items.push({ id: id, prompt: p.trim() }); return '\n\n@@DRAW' + (items.length - 1) + '@@\n\n'; });
+            var t = String(text || '').replace(DRAW_RE, function (_, kind, p) { var ed = kind === '改图', id = (ed ? 'gi_d_x_' : 'gi_d_') + _drawHash(p.trim()); items.push({ id: id, prompt: p.trim(), edit: ed }); return '\n\n@@DRAW' + (items.length - 1) + '@@\n\n'; });   // 改图编号带 x_（普通的 base36 里没有下划线，撞不上）
             return { text: t, items: items };
         }
         function chatDrawHtml(it) {
-            return '<div class="chat-gen-wrap chat-draw" data-draw="' + it.id + '"><img class="chat-gen-img" data-drawimg="' + it.id + '" alt="' + esc(it.prompt) + '" style="display:none">'
-                + '<div class="chat-gen-ph chat-draw-ph">🎨 ' + esc(it.prompt.slice(0, 40)) + (it.prompt.length > 40 ? '…' : '') + '</div></div>';
+            return '<div class="chat-gen-wrap chat-draw" data-draw="' + it.id + '"' + (it.edit ? ' data-edit="1"' : '') + '><img class="chat-gen-img" data-drawimg="' + it.id + '" alt="' + esc(it.prompt) + '" style="display:none">'
+                + '<div class="chat-gen-ph chat-draw-ph">' + (it.edit ? '🖌️ 改图：' : '🎨 ') + esc(it.prompt.slice(0, 40)) + (it.prompt.length > 40 ? '…' : '') + '</div></div>';
         }
         /* 一摞照片：照搬汐给夏娃照片墙写的那份（规则是从 Wren036/PhotoStack 量出来的，代码是汐自己写的）——永远露三张、手指拨动跟手翻、过半或快甩翻一张、到头弹一小段。点一下＝onTap。 */
   function chatDrawStack(el, n, start, onTap, onChange) {
@@ -16653,13 +16654,22 @@ body {
             var cfg = chatDrawCfg();
             if (!cfg) { if (ph) ph.textContent = '🎨 没选聊天画图模型（设置 → 画图）'; return; }
             if (auto && _drawTried[id]) return;
+            /* 11-26 岚：她「发一张图过去让它照着改」→ [改图:…] 把她最近发的图（这条回复前面、最近一条带图的用户消息里的，最多 4 张）
+               连同要求交给 /images/edits。要求原样发，不接「真实照片／不要什么」那两段：改成什么风格她自己说了算。 */
+            var edit = wrap.getAttribute('data-edit') === '1', srcs = edit ? chatDrawEditSrc(wrap) : null;
+            if (edit && !srcs.length) { if (ph) { ph.textContent = '🖌️ 没找到要改的那张图（可能已经清掉了），重新发一次图再让它改'; ph.onclick = null; } return; }
             _drawBusy[id] = 1; _drawTried[id] = 1; if (ph) { ph.textContent = '🎨 正在发出去…'; ph.onclick = null; }   // 后台收下以后才变成「正在画 · 已等 N 秒」，她分得清是真在画还是卡在路上
-            var fullPrompt = chatDrawFullPrompt(prompt);
+            var fullPrompt = edit ? prompt : chatDrawFullPrompt(prompt);
             function direct() {   // 浏览器自己画也限时五分钟，免得网卡住时卡片一直「正在画…」
                 var ac = typeof AbortController === 'function' ? new AbortController() : null, tm = ac ? setTimeout(function () { ac.abort(); }, 300000) : 0;
                 var t0 = Date.now(), tick = setInterval(function () { chatDrawStatus(id, '🎨 正在画 · 已等 ' + Math.round((Date.now() - t0) / 1000) + ' 秒'); }, 1000);   // 跟后台那条一样显示秒数
-                return fetch(cfg.baseUrl + '/images/generations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.apiKey },
-                    body: JSON.stringify({ model: cfg.model, prompt: fullPrompt, n: 1, size: genImageSize() }), signal: ac ? ac.signal : undefined })
+                var req = edit ? Promise.all(srcs.map(_drawSrcBlob)).then(function (blobs) {
+                        var fd = new FormData(); fd.append('model', cfg.model); fd.append('prompt', fullPrompt); fd.append('n', '1');
+                        blobs.forEach(function (b, k) { fd.append(blobs.length > 1 ? 'image[]' : 'image', b, 'src' + k + '.' + ((b.type || '').split('/')[1] || 'png')); });
+                        return fetch(cfg.baseUrl + '/images/edits', { method: 'POST', headers: { 'Authorization': 'Bearer ' + cfg.apiKey }, body: fd, signal: ac ? ac.signal : undefined }); })
+                    : fetch(cfg.baseUrl + '/images/generations', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.apiKey },
+                    body: JSON.stringify({ model: cfg.model, prompt: fullPrompt, n: 1, size: genImageSize() }), signal: ac ? ac.signal : undefined });
+                return req
                     .catch(function (e) { throw e && e.name === 'AbortError' ? new Error('等太久没回') : e; })
                     .finally(function () { clearTimeout(tm); clearInterval(tick); })
                     .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 80)); var d = (JSON.parse(t).data || [])[0] || {};
@@ -16670,11 +16680,28 @@ body {
                 if (!ok) return direct();
                 // 自动画（新回复、刚写完的回复）先问后台：已经在画、画过、刚失败过的都不重发，只有后台没这回事才发
                 var asked = auto ? translateWordApi('/job?id=' + encodeURIComponent(id), null, false, 15000).catch(function (e) { if (e.status === 404) return null; throw e; }) : Promise.resolve(null);
-                return asked.then(function (job) { if (job) return chatDrawFollow(id, fullPrompt, job); return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } }, false, 30000)   // 超时了点「再试」也安全：后台按编号去重，收到过就不会画第二张
+                return asked.then(function (job) { if (job) return chatDrawFollow(id, fullPrompt, job); return (edit ? Promise.all(srcs.map(_drawSrcData)) : Promise.resolve(null)).then(function (imgs) { return translateWordApi('/generate', { id: id, kind: 'chat', prompt: fullPrompt, images: imgs || undefined, config: { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, size: genImageSize() } }, false, edit ? 120000 : 30000); })   // 改图要把图一起递过去，上传多给点时间   // 超时了点「再试」也安全：后台按编号去重，收到过就不会画第二张
                     .then(function (job) { return chatDrawFollow(id, fullPrompt, job); },
                         function (e) { if (e.status === 400) { rdDiag('drawDirect', { why: '后台不收', err: String(e.message).slice(0, 80) }); return direct(); } throw e; }); });   // 400＝后台还没收下这张（地址它连不了之类），浏览器自己画不会重复
             }).then(function (url) { chatDrawShow(id, url); }, function (e) { chatDrawFail(id, prompt, e); })
                 .then(function () { delete _drawBusy[id]; });
+        }
+        // 改图要用的原图：这条回复（还没存进去的就当是最后一条）往前，最近一条带图的用户消息里的图；最多 4 张。图被清理过（historyClearedImages）就拿不到了
+        function chatDrawEditSrc(wrap) {
+            var row = wrap.closest('.chat-msg'), idx = row && row.dataset.idx !== undefined && row.dataset.idx !== '' ? Number(row.dataset.idx) : chatMessages.length;
+            if (!(idx >= 0)) idx = chatMessages.length;
+            for (var j = Math.min(idx, chatMessages.length) - 1; j >= 0; j--) {
+                var m = chatMessages[j];
+                if (!m || m.role !== 'user' || !Array.isArray(m.content)) continue;
+                var urls = m.content.filter(function (c) { return c && c.type === 'image_url' && c.image_url && c.image_url.url; }).map(function (c) { return c.image_url.url; });
+                if (urls.length) return urls.slice(0, 4);
+            }
+            return [];
+        }
+        function _drawSrcBlob(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error('原图取不到'); return r.blob(); }); }   // data: 和 http 都能 fetch
+        function _drawSrcData(u) {   // 交给后台要 data:image/…;base64
+            if (/^data:image\//.test(u)) return Promise.resolve(u);
+            return _drawSrcBlob(u).then(function (b) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = rej; fr.readAsDataURL(b); }); });
         }
         function chatDrawMissing(w, ph, prompt) {
             ph.textContent = '';
@@ -19586,7 +19613,7 @@ body {
                     var _orig = readingModeGetOriginalText(msgIdx);
                     _orig = readingModeStripParaNums(_orig);
                     h += readingModeRenderMerged(_orig, text || '', msgIdx);
-                } else if (role === 'ai' && text && typeof text === 'string' && /[\[【]\s*画图\s*[:：]/.test(text)) {
+                } else if (role === 'ai' && text && typeof text === 'string' && /[\[【]\s*[画改]图\s*[:：]/.test(text)) {
                     // 聊天画图（2026-10-06）：[画图:…] 换成图；文字本身不改（上下文里还是这段字）
                     var _dx = chatDrawExtract(text, msgIdx), _dh = renderText(_dx.text);
                     _dh = chatDrawPlace(_dh, _dx.items);
@@ -22996,7 +23023,7 @@ body {
             if (_streamMdTimer) { clearTimeout(_streamMdTimer); _streamMdTimer = 0; }
             var h = chatThinkingBlockHtml(thinking);
             // 聊天画图（2026-10-06）：刚回完这一下也要认 [画图:…]（她截图：标记原样显示了，只改了 chatBuildMsgEl 那条路）
-            var _draw = content && !chatReadingMode && !chatTranslateMode && /[\[【]\s*画图\s*[:：]/.test(content);
+            var _draw = content && !chatReadingMode && !chatTranslateMode && /[\[【]\s*[画改]图\s*[:：]/.test(content);
             if (_draw) { var _dx = chatDrawExtract(content), _dh = renderText(_dx.text);
                 _dh = chatDrawPlace(_dh, _dx.items); h += _dh; }
             else if (content && !chatReadingMode && !chatTranslateMode && content.indexOf('</') >= 0 && DOC_OP_RE.test(content)) {
