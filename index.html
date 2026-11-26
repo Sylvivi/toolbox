@@ -16030,7 +16030,10 @@ body {
         function histConversations(){
             var saved=chatGetHistory(), tombs=_chatGetTombstones(), changed=false;
             var list=saved.filter(function(c){return c&&c.id&&!tombs[c.id];});
-            if(chatCurrentConvId){var current=list.find(function(c){return c.id===chatCurrentConvId;});if(current)current.messages=chatMessages;else list.unshift({id:chatCurrentConvId,title:'当前对话',messages:chatMessages});}
+            /* ⚠️11-27 岚：这里原来写 current.messages=chatMessages，把正在聊的数组直接挂进存档对象。
+               之后 chatSaveCurrentConv 拿存档里的条数和最后一条跟现在比，永远一样 → 不顶 updated、不标 _dirty，新消息不自动上传。
+               她「闲聊261115」原手机 442 条、云端只有 438 条，就是这么来的。回看只读，所以给它一份副本，存档对象不动。 */
+            if(chatCurrentConvId){var ci=list.findIndex(function(c){return c.id===chatCurrentConvId;});if(ci>=0)list[ci]=Object.assign({},list[ci],{messages:chatMessages});else list.unshift({id:chatCurrentConvId,title:'当前对话',messages:chatMessages});}
             // 11-19 岚：编号由时间、角色、正文算出来，每台设备自己补都一样，不必推云端；别顶 updated（对话列表按它排）
             list.forEach(function(c){if(histMessageIds(c.messages))changed=true;});
             if(changed){chatSetHistory(saved);if(chatCurrentConvId)chatSaveCurrentConv();}
