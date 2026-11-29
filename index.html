@@ -16161,7 +16161,7 @@ body {
             function emit(chunk){if(!stopped)controller.enqueue(encoder.encode('data: '+JSON.stringify(chunk)+'\n\n'));}
             function log(turn,cfg,purpose){var u=apiUsageFromChunk({usage:turn.usage});if(u)apiLogRecord(purpose,cfg.model,u.inTok,u.outTok,turn.estimated,cfg.baseUrl,u.cacheTok);}
             async function turn(cfg,input,visible){
-                check();if(requests>=6)throw new Error('回看请求已到上限');requests++;
+                check();if(requests>=8)throw new Error('回看请求已到上限');requests++;
                 var opened=await histAbortable(aiOpenStream(Object.assign({},opts,cfg,{messages:input,max_tokens:visible?opts.max_tokens:2000})),opts.signal);
                 if(!opened.resp.ok){var error=new Error('HTTP '+opened.resp.status);error.status=opened.resp.status;throw error;}
                 reader=opened.resp.body.getReader();var decoder=new TextDecoder(),buffer='',raw='',sent=0,reason='',usage=null,got=false;
@@ -16212,12 +16212,24 @@ body {
                 }
                 context.status('已读回资料，主模型正在回复…');
                 messages.push({role:'system',content:'回看阶段已结束。根据上面程序返回的原始工具结果回答当前问题，保持原来的聊天语气，不再调用历史工具。辅助的推测不作为证据；没有读到的原话和没有收到的图不能声称已读。可用[旧事:source_id]或[旧图:source_id]标明来源。'});
-                var final;
-                try{final=await turn({},messages,true);}catch(e){
-                    if(e.name==='AbortError')throw e;
-                    if(!imageCount||(e.status!==400&&e.status!==422))throw e;
-                    messages=messages.map(function(m){return Array.isArray(m.content)?{role:m.role,content:m.content.filter(function(p){return p.type==='text';}).map(function(p){return p.text;}).join('\n').replace(/attached_for_main_model/g,'image_delivery_failed')}:m;});
-                    messages.push({role:'system',content:'这次附图请求未被接口接受，图片没有成功交给模型。只能依据文字回答，不得声称看过原图。'});final=await turn({},messages,true);
+                async function answer(){
+                    try{return await turn({},messages,true);}catch(e){
+                        if(e.name==='AbortError')throw e;
+                        if(!imageCount||(e.status!==400&&e.status!==422))throw e;
+                        messages=messages.map(function(m){return Array.isArray(m.content)?{role:m.role,content:m.content.filter(function(p){return p.type==='text';}).map(function(p){return p.text;}).join('\n').replace(/attached_for_main_model/g,'image_delivery_failed')}:m;});
+                        messages.push({role:'system',content:'这次附图请求未被接口接受，图片没有成功交给模型。只能依据文字回答，不得声称看过原图。'});return await turn({},messages,true);
+                    }
+                }
+                var final=await answer();
+                /* 11-29 岚（她点头「给它这个权限好吗」）：主模型回答时还想再查（多半是想亲眼看图，她常说「自己看看」），
+                   原来直接放弃、打出「这次查找没有完成」。→ 准它再取一次，取完接着回答；第二次还要查才放弃。 */
+                if(final.directive&&final.directive.call){
+                    log(final,opts,'聊天工具');messages.push({role:'assistant',content:final.raw});
+                    context.status('再取一次资料…');
+                    await tool(final.directive.call);
+                    messages.push({role:'system',content:'已按你的要求再取了一次。现在直接回答，不再调用历史工具；没有读到的原话和没有收到的图不能声称已读。'});
+                    context.status('已读回资料，主模型正在回复…');
+                    final=await answer();
                 }
                 finish(final);
             }catch(e){if(!stopped)controller.error(e);}finally{context.status('');}})();
