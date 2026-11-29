@@ -1950,6 +1950,11 @@ body {
         /* 去气泡后没有底色内边距撑开留白，纯文字会显挤 → 对话模式加大每条消息的上下间距找回呼吸感 */
         body.chat-plain-user .chat-msg { padding-top: 11px; padding-bottom: 11px; }
         /* 消息操作按钮：AI 底部工具栏 + 用户消息的 ⋯，默认隐藏（clawd 菜单「显示/隐藏」开关控制），要用时打开 */
+        /* 11-29 岚：她「我的网页还是卡卡的」（长对话滑动、打字、切对话）。普通聊天原来一次把整段几百条全画出来，
+           页面上上万个元素，滑一下、按一个键都要跟着算。→ 屏幕外的消息先不画，滑到跟前再画（浏览器自带的 content-visibility）。
+           降速四倍的模拟手机上 400 条：切对话 ~1 秒→~0.45 秒，滑动从 30 帧回到 60 帧，打字最慢那下 0.8 秒→0.12 秒。
+           ⚠️只给普通聊天（chatRenderAllMessages 按模式切 .cv-lite）；阅读/翻译要精确记位置，不碰。 */
+        #chatMessages.cv-lite > .chat-msg:not(:nth-last-child(-n+24)) { content-visibility: auto; contain-intrinsic-size: auto 220px; }   /* 最后二十几条照常画：打开时落在底部要准 */
         body.chat-tools-hidden .chat-toolbar,
         body.chat-tools-hidden .chat-more-btn,
         body.chat-tools-hidden .hist-trace { display: none; }   /* 11-29 她：查找过程那行灰字也跟这个开关走 */
@@ -19587,6 +19592,7 @@ body {
             setTimeout(function () { chatFixHeic().catch(function () {}); }, 0);   // 存着的 HEIC 图（显示成破图）后台转 JPEG
             var container = document.getElementById('chatMessages');
             container.innerHTML = '';
+            container.classList.toggle('cv-lite', !chatReadingMode && !chatTranslateMode);   // 11-29 岚：见 .cv-lite 那条 CSS
             if (chatMessages.length === 0) {
                 container.innerHTML = '<div class="chat-empty">选择模型，开始对话</div>';
                 chatRenderStartIdx = 0;
