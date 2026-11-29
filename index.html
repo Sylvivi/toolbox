@@ -5106,6 +5106,25 @@ body {
         .hist-source-detail { white-space:pre-wrap;font-size:12px;line-height:1.6;border-left:2px solid var(--accent);padding:8px;margin:6px 0; }
         .hist-source-detail button { margin:6px 8px 0 0;background:transparent;color:var(--text);border:1px solid var(--card-border);padding:4px 8px; }
         .hist-status { font-size:11px;color:var(--text-muted); }
+        /* 11-29 岚：翻旧记录的过程，折成回复顶上一行灰字，点开看每一步 */
+        .hist-trace { font-size:11px;color:var(--text-muted);margin:0 0 4px; }
+        .hist-trace summary { cursor:pointer;list-style:none;display:inline; }
+        .hist-trace summary::-webkit-details-marker { display:none; }
+        .hist-trace summary::after { content:' ›';opacity:.6; }
+        .hist-trace[open] summary::after { content:' ⌄'; }
+        .hist-trace ol { margin:4px 0 2px;padding-left:1.6em;line-height:1.7; }
+        /* 11-29 岚：输入框旁 clawd 跟着状态动（说明见 clawdMood） */
+        #clawdPx.cm-wait { animation: cmWait .5s steps(2) infinite; }
+        #clawdPx.cm-seek { animation: cmSeek 1.1s ease-in-out infinite; }
+        #clawdPx.cm-talk { animation: cmTalk .55s ease-in-out infinite; }
+        #clawdPx.cm-done { animation: cmDone .6s cubic-bezier(.3,1.6,.5,1) 1; }
+        #clawdPx.cm-err  { animation: cmErr .45s linear 1; }
+        @keyframes cmWait { 0% { translate: -1px 0; } 100% { translate: 1px 0; } }
+        @keyframes cmSeek { 0%,100% { translate: 0 0; } 50% { translate: -4px 1px; } }
+        @keyframes cmTalk { 0%,100% { translate: 0 0; } 50% { translate: 0 2px; } }
+        @keyframes cmDone { 0%,100% { translate: 0 0; } 40% { translate: 0 -9px; } 70% { translate: 0 1px; } }
+        @keyframes cmErr  { 0%,100% { translate: 0 0; } 20%,60% { translate: -3px 0; } 40%,80% { translate: 3px 0; } }
+        @media (prefers-reduced-motion: reduce) { #clawdPx[class*="cm-"] { animation: none; } }
         .hist-status:empty { display:none; }
         .hist-pictures { position:relative;width:150px;height:200px;margin:14px 20px;touch-action:pan-y; }
         .hist-picture-row { display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 24px;width:max-content;max-width:calc(100vw - 72px);margin:14px 20px; }
@@ -15443,16 +15462,31 @@ body {
         var chatCurJob = null, chatBgJobs = {};
         function chatDetachStream() {
             if (!chatStreaming || !chatCurJob) return;
-            chatCurJob.detached = true; chatBgJobs[chatCurJob.conv] = 1; chatCurJob = null;
+            chatCurJob.detached = true; chatBgJobs[chatCurJob.conv] = 1; chatCurJob = null; clawdMood('');
             chatStreaming = false; chatAbortCtrl = null; chatSetStopMode(false);
             if (chatThinkInterval) { clearInterval(chatThinkInterval); chatThinkInterval = null; }
             _streamContentEl = null; if (_streamMdTimer) { clearTimeout(_streamMdTimer); _streamMdTimer = 0; }
             showToast('它在后台接着写，写完会存回这段对话');
         }
+        /* 11-29 岚（她看了 DSH Go 选的「小宠物跟着状态动」，「甚得我心」）：只动输入框旁边那只 clawd（#clawdPx），悬浮球不动。
+           wait 等回复轻晃 · seek 翻旧记录往前探 · talk 出字时点头 · done 蹦一下 · err 抖两下；done/err 播完自己停。
+           用 CSS 的 translate 属性，不碰 transform（那里有 scale(3) 放大像素画），所以每款皮肤都通用。阅读/翻译模式不动。 */
+        var _clawdMoodTimer = 0;
+        function clawdMood(m) {
+            var el = document.getElementById('clawdPx'); if (!el) return;
+            if (m && (chatReadingMode || chatTranslateMode)) m = '';
+            clearTimeout(_clawdMoodTimer);
+            ['wait','seek','talk','done','err'].forEach(function (k) { el.classList.remove('cm-' + k); });
+            if (!m) return;
+            void el.offsetWidth;   // 同一个一次性动作连着来两回也要重播
+            el.classList.add('cm-' + m);
+            if (m === 'done' || m === 'err') _clawdMoodTimer = setTimeout(function () { el.classList.remove('cm-' + m); }, 900);
+        }
         function chatBgFinish(job, content, thinking, model) {
             delete chatBgJobs[job.conv];
             if (!content && !thinking) return;
             var msg = { role: 'assistant', content: content, thinking: (thinking && thinking.trim()) ? thinking : undefined, ts: Date.now(), model: model };
+            if (job.histTrace && job.histTrace.length) msg.histTrace = job.histTrace;
             var title = '';
             if (chatCurrentConvId === job.conv) {   // 她又回到这段对话了：直接接上
                 chatMessages.push(msg); chatSaveCurrentConv(); chatRenderAllMessages(true); chatScrollBottom();
@@ -16144,6 +16178,37 @@ body {
             if(name==='view_history_images'){if(!Array.isArray(args.image_ids)||args.image_ids.some(function(id){return !context.allowed.has(id);}))return {ok:false,error:'search_before_read'};return view_history_images(args.image_ids,context.signal);}
             return {ok:false,error:'unknown_or_readonly_tool'};
         }
+        /* 11-29 岚（她看了 DSH Go 选的「过程折叠成一行」）：每次翻旧记录做了哪几步，记成一小串，跟着这条回复存下来；
+           回复顶上一行「翻了旧记录 · 查 N 次 · 看了 M 张图」，点开看每一步。不发给模型（拼请求只取 role/content）。 */
+        var HIST_TRACE_ERR={load_tools_first:'还没展开工具',search_before_read:'要先搜到才能读',evidence_limit:'资料到上限了',tool_failed:'出错了',invalid_image_ids:'图片编号不对',unknown_or_readonly_tool:'不认识的工具'};
+        function histTraceStep(call,result){
+            var a=(call&&call.args)||{},q=String(a.query||'').slice(0,30),r=result||{},list=r.results||[],step={k:call&&call.tool||'?'};
+            if(q)step.q=q;
+            if(r.ok===false){step.e=r.error||'tool_failed';return step;}
+            if(step.k==='view_history_images'){step.n=list.filter(function(v){return v.status==='available';}).length;step.m=list.length;}
+            else if(step.k==='search_favorites'){step.n=list.length+((r.cards||[]).length);}
+            else step.n=list.length||((r.results||r.messages||[]).length);
+            return step;
+        }
+        function histTraceText(st){
+            var k=st.k;if(k==='giveup')return '没查完就停了';if(k==='bad')return '查找指令写错了，没执行';
+            var name={search_history:'搜聊天',search_history_images:'搜图',search_favorites:'搜收藏',read_history:'读原话',view_history_images:'看图',load_history_tools:'展开工具'}[k]||k;
+            var t=name+(st.q?'：'+st.q:'');
+            if(st.e)return t+' → '+(HIST_TRACE_ERR[st.e]||'没成功');
+            if(k==='load_history_tools')return t;
+            if(k==='view_history_images')return t+' → '+(st.n?'看到 '+st.n+' 张':'原图暂不可用')+(st.m>st.n&&st.n?'（'+(st.m-st.n)+' 张没取到）':'');
+            if(k==='read_history')return t+' → '+st.n+' 条';
+            return t+' → '+(st.n?'找到 '+st.n+(k==='search_history_images'?' 张':' 条'):'没找到');
+        }
+        function histTraceEl(trace){
+            var steps=(trace||[]).filter(function(v){return v.k!=='load_history_tools';});if(!steps.length)return null;
+            var looks=steps.filter(function(v){return v.k!=='giveup'&&v.k!=='bad';}).length,pics=steps.reduce(function(n,v){return n+(v.k==='view_history_images'&&v.n||0);},0),gave=steps.some(function(v){return v.k==='giveup';});
+            var d=document.createElement('details');d.className='hist-trace';
+            var sm=document.createElement('summary');sm.textContent='翻了旧记录 · 查 '+looks+' 次'+(pics?' · 看了 '+pics+' 张图':'')+(gave?' · 没查完':'');d.appendChild(sm);
+            var ol=document.createElement('ol');steps.forEach(function(v){var li=document.createElement('li');li.textContent=histTraceText(v);ol.appendChild(li);});d.appendChild(ol);
+            d.addEventListener('click',function(e){e.stopPropagation();});
+            return d;
+        }
         function histDirective(text){
             var start=text.indexOf('[历史工具:');if(start<0)return null;var begin=start+6,depth=0,quote=false,escape=false;
             for(var i=begin;i<text.length;i++){var ch=text[i];if(quote){if(escape)escape=false;else if(ch==='\\')escape=true;else if(ch==='"')quote=false;}else if(ch==='"')quote=true;else if(ch==='{')depth++;else if(ch==='}'&&--depth===0){if(text[i+1]!==']')continue;try{return {start:start,end:i+2,call:JSON.parse(text.slice(begin,i+1))};}catch(e){return {start:start,end:i+2,call:null};}}}return null;
@@ -16155,7 +16220,7 @@ body {
         async function histAssistStream(opts,context,helper){
             var recent=context.sources||[],messages=histWithMenu(opts.messages,HIST_MENU+(recent.length?'\n近期回看来源：'+JSON.stringify(recent)+'，可直接再读这些编号。':''));
             var encoder=new TextEncoder(),controller,reader,stopped=false,requests=0,toolCount=0,evidenceSize=0,imageCount=0;
-            var tools={loaded:!!recent.length,allowed:new Set(recent),signal:opts.signal},evidence=[];
+            var tools={loaded:!!recent.length,allowed:new Set(recent),signal:opts.signal},evidence=[],trace=[];
             var body=new ReadableStream({start:function(c){controller=c;},cancel:function(){stopped=true;if(reader)reader.cancel();}});
             function check(){if(stopped||(opts.signal&&opts.signal.aborted))throw new DOMException('已停止','AbortError');}
             function emit(chunk){if(!stopped)controller.enqueue(encoder.encode('data: '+JSON.stringify(chunk)+'\n\n'));}
@@ -16173,11 +16238,12 @@ body {
                 var estimated=!usage;if(!usage)usage={prompt_tokens:estTokens(input.map(function(m){return typeof m.content==='string'?m.content:JSON.stringify(m.content.filter(function(p){return p.type==='text';}));}).join('\n')),completion_tokens:estTokens(raw+reason)};
                 return {raw:raw,sent:sent,usage:usage,estimated:estimated,directive:directive};
             }
-            function finish(value){if(value.raw.length>value.sent&&!value.directive)emit({choices:[{delta:{content:value.raw.slice(value.sent)}}]});if(value.directive)emit({choices:[{delta:{content:'\n这次查找没有完成，可以换个说法再查。'}}]});emit({usage:value.usage,history_estimated_usage:value.estimated,choices:[]});controller.close();}
+            function finish(value){if(value.raw.length>value.sent&&!value.directive)emit({choices:[{delta:{content:value.raw.slice(value.sent)}}]});if(value.directive){trace.push({k:'giveup'});emit({choices:[{delta:{content:'\n这次查找没有完成，可以换个说法再查。'}}]});}if(trace.length)emit({history_trace:trace,choices:[]});emit({usage:value.usage,history_estimated_usage:value.estimated,choices:[]});controller.close();}
             async function tool(call){
                 check();toolCount++;var result;
                 try{result=await histAbortable(histTool(call.tool,call.args,tools),opts.signal);}catch(e){if(e.name==='AbortError')throw e;result={ok:false,error:'tool_failed',message:String(e.message||e).slice(0,120)};}
                 check();if(call.tool==='load_history_tools'&&result.ok)tools.loaded=true;
+                trace.push(histTraceStep(call,result));
                 var images=result.images||[];delete result.images;
                 while(JSON.stringify(result).length>10000){if(result.cards&&result.cards.length>1)result.cards.pop();else if(result.results&&result.results.length>1)result.results.pop();else break;result.truncated=true;}
                 var size=JSON.stringify(result).length;
@@ -16195,7 +16261,7 @@ body {
                 if(!first.directive){finish(first);return;}
                 log(first,opts,'聊天工具');messages.push({role:'assistant',content:first.raw});
                 if(first.directive.call)await tool(first.directive.call);
-                else messages.push({role:'system',content:'查找指令格式无效。没有读到的内容请直说。'});
+                else{trace.push({k:'bad'});messages.push({role:'system',content:'查找指令格式无效。没有读到的内容请直说。'});}
                 if(first.directive.call){
                     tools.loaded=true;
                     var snippets=opts.messages.filter(function(m){return m.role==='user'||m.role==='assistant';}).slice(-4).map(function(m){var text=typeof m.content==='string'?m.content:m.content.filter(function(p){return p.type==='text';}).map(function(p){return p.text;}).join('\n');return {role:m.role,content:text.slice(-1600)};});
@@ -16243,7 +16309,7 @@ body {
             function emit(chunk){if(!stopped)controller.enqueue(encoder.encode('data: '+JSON.stringify(chunk)+'\n\n'));}
             var body=new ReadableStream({start:function(c){controller=c;},cancel:function(){stopped=true;if(reader)reader.cancel();}});
             (async function(){try{
-                var tools={loaded:!!recent.length,allowed:new Set(recent),signal:opts.signal},imageCount=0;
+                var tools={loaded:!!recent.length,allowed:new Set(recent),signal:opts.signal},imageCount=0,trace=[];
                 for(var round=0;round<5;round++){
                     if(opts.signal&&opts.signal.aborted)throw new DOMException('已停止','AbortError');
                     var opened=await aiOpenStream(Object.assign({},opts,{messages:messages}));
@@ -16256,12 +16322,13 @@ body {
                     while(!stopped&&!got){var part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});var lines=buffer.split('\n');buffer=lines.pop();lines.forEach(function(line){parseLine(line.trim());});}if(stopped)return;
                     if(got){try{reader.cancel();}catch(e){}usage=null;}else{buffer+=decoder.decode();if(buffer.trim())parseLine(buffer.trim());}
                     var estimated=!usage;if(!usage)usage={prompt_tokens:estTokens(messages.map(function(m){return typeof m.content==='string'?m.content:JSON.stringify(m.content.filter(function(p){return p.type==='text';}));}).join('\n')),completion_tokens:estTokens(raw+reason)};
-                    var directive=histDirective(raw);if(directive)raw=raw.slice(0,directive.end);if(!directive){if(raw.length>sent)emit({choices:[{delta:{content:raw.slice(sent)}}]});emit({usage:usage,history_estimated_usage:estimated,choices:[]});controller.close();return;}
+                    var directive=histDirective(raw);if(directive)raw=raw.slice(0,directive.end);if(!directive){if(raw.length>sent)emit({choices:[{delta:{content:raw.slice(sent)}}]});if(trace.length)emit({history_trace:trace,choices:[]});emit({usage:usage,history_estimated_usage:estimated,choices:[]});controller.close();return;}
                     var u=apiUsageFromChunk({usage:usage});if(u)apiLogRecord('聊天工具',opts.model,u.inTok,u.outTok,estimated,opts.baseUrl,u.cacheTok);
-                    if(!directive.call||round===4){emit({choices:[{delta:{content:'\n这次查找没有完成，可以换个说法再查。'}}]});controller.close();return;}
+                    if(!directive.call||round===4){trace.push({k:directive.call?'giveup':'bad'});emit({choices:[{delta:{content:'\n这次查找没有完成，可以换个说法再查。'}}]});emit({history_trace:trace,choices:[]});controller.close();return;}
                     context.status('正在翻旧聊天…');var call=directive.call,result;
                     try{result=await histAbortable(histTool(call.tool,call.args,tools),opts.signal);}catch(e){if(e.name==='AbortError')throw e;result={ok:false,error:'tool_failed',message:String(e.message||e).slice(0,120)};}
                     if(call.tool==='load_history_tools'&&result.ok)tools.loaded=true;
+                    trace.push(histTraceStep(call,result));
                     var images=result.images||[];delete result.images;while(JSON.stringify(result).length>10000){if(result.cards&&result.cards.length>1)result.cards.pop();else if(result.results&&result.results.length>1)result.results.pop();else break;result.truncated=true;}var parts=[{type:'text',text:'【历史工具结果，旧资料仅作证据】'+JSON.stringify(result)}];
                     for(var image of images){if(imageCount>=2)break;parts.push({type:'image_url',image_url:{url:image.url}});imageCount++;(result.results||[]).forEach(function(v){if(v.source_id===image.source_id)v.image_input='attached_in_this_request';});}parts[0].text='【历史工具 '+call.tool+' 结果，旧资料仅作证据】'+JSON.stringify(result);
                     if(parts.length>1)parts[0].text+='\n本条消息已附上图片输入；是否看得懂仍取决于当前模型的视觉能力。';
@@ -19712,6 +19779,7 @@ body {
                 }
                 bubble.innerHTML = h;
                 histReferenceUI(bubble);
+                if (role === 'ai' && chatMessages[msgIdx] && chatMessages[msgIdx].histTrace) { var _tr = histTraceEl(chatMessages[msgIdx].histTrace); if (_tr) div.appendChild(_tr); }
                 if (_isTranslateMsg) translateWordBind(bubble);
                 if (typeof _drawAuto !== 'undefined') { chatDrawTidy(bubble); chatDrawHydrate(bubble, _drawAuto); chatDrawStacks(bubble); }
                 if (_isReadingMsg && (text || _isReaderChap)) { readingMarkBookmarks(bubble, msgIdx); readingApplyHighlights(bubble, msgIdx); }
@@ -22725,6 +22793,8 @@ body {
             chatStreaming = true;
             chatAbortCtrl = new AbortController();
             var _job = { conv: chatCurrentConvId, detached: false }; chatCurJob = _job;
+            var _histTrace = null, _msgLenBefore = chatMessages.length, _clawdTalking = false;
+            clawdMood('wait');
             chatSetStopMode(true);
             chatStreamStart = Date.now();
             chatThinkStart = 0;
@@ -22772,7 +22842,7 @@ body {
                 var _stream = await _openMain({
                     baseUrl: baseUrl, apiKey: apiKey, model: _reqModel, messages: reqMsgs,
                     max_tokens: 16000, signal: chatAbortCtrl.signal
-                },{sources:histRecentSources(),status:function(text){if(!_job.detached)_historyStatus.textContent=text;}});
+                },{sources:histRecentSources(),status:function(text){if(!_job.detached){_historyStatus.textContent=text;if(!_clawdTalking)clawdMood(text&&text.indexOf('回复')<0?'seek':'wait');}}});
                 var resp = _stream.resp;
                 var _isAnth = _stream.isAnthropic;
                 var _anthState = _stream.anthState;
@@ -22805,6 +22875,7 @@ body {
                             if (_isAnth) chunk = aiNormalizeChunk(chunk, _anthState);
                             var _du = apiUsageFromChunk(chunk);
                             if (_du) { _docUsage = _du; if(chunk.history_estimated_usage)_docUsage.estimated=true; }
+                            if (chunk.history_trace) { _histTrace = chunk.history_trace; _job.histTrace = _histTrace; }
                             var delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta;
                             if (!delta) continue;
                             // 思维链字段（覆盖各家中转站变体）
@@ -22817,6 +22888,7 @@ body {
                             }
                             if (delta.content) {
                                 if (_tFirstChar === null) _tFirstChar = Date.now();
+                                if (!_job.detached && !_clawdTalking) { _clawdTalking = true; clawdMood('talk'); }
                                 _contentBuf += delta.content;
                                 var safeCut = _contentBuf.length;
                                 var ltIdx = _contentBuf.lastIndexOf('<');
@@ -22936,8 +23008,16 @@ body {
                     }
                 } else {
                     bubbleEl.innerHTML = '<div class="chat-error">❌ ' + esc(err.message || '请求失败') + '</div>';
+                    clawdMood('err');
                 }
             }
+            if (!_job.detached && chatMessages.length > _msgLenBefore && chatMessages[chatMessages.length - 1].role === 'assistant') {
+                clawdMood('done');
+                if (_histTrace && _histTrace.length) {
+                    chatMessages[chatMessages.length - 1].histTrace = _histTrace;
+                    var _tl = histTraceEl(_histTrace); if (_tl) aiDiv.insertBefore(_tl, aiDiv.firstChild);
+                }
+            } else if (!_job.detached && aiDiv.querySelector('.chat-error') === null) clawdMood('');
 
             chatStreaming = false;
             chatAbortCtrl = null;
